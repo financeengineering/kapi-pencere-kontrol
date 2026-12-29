@@ -1,0 +1,500 @@
+import { depo, kvAl, kvYaz, kvSil, kvAnahtarlar, agHatasi } from './depo.js';
+import { pdfAc, sayfaCiz, pdfOku } from './pdf.js';
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+const DURUM = { takili: ['✓', 'Takılı'], degil: ['✕', 'Takılı değil'], yok: ['?', 'Bilgi yok'] };
+const TIP = { kapi: 'Kapı', buyuk: 'Büyük kapı', pencere: 'Pencere' };
+const TEDARIK = { S: 'Severstal', E: 'Esta' };
+const sirala = (a, b) => a.localeCompare(b, 'tr', { numeric: true });
+const tarih = z => z ? new Date(z).toLocaleString('tr-TR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
+const tercih = { al: k => { try { return localStorage.getItem(k) } catch { return null } }, yaz: (k, v) => { try { localStorage.setItem(k, v) } catch {} } };
+
+let ben = null, pdfler = [], kapilar = new Map(), kuyruk = [], sonHata = '', cekildi = '';
+
+/* ---------- veri ---------- */
+// Henüz gönderilmemiş işaretler sunucudaki kaydın üstünde gösterilir.
+function hal(k) {
+  const b = kuyruk.filter(q => q.kapi_id === k.id).at(-1);
+  return b ? { ...k, durum: b.durum, firma: b.firma, notu: b.notu, isaretleyen: ben.ad, isaret_zamani: b.zaman, bekler: true } : k;
+}
+const binaKapilari = bina => [...kapilar.values()].filter(k => k.bina === bina).map(hal).sort((a, b) => sirala(a.ad, b.ad));
+const binalar = () => [...new Set([...pdfler.map(p => p.bina), ...[...kapilar.values()].map(k => k.bina)])].sort(sirala);
+const yonetici = () => ben?.rol === 'yonetici';
+
+async function kuyrukOku() {
+  const c = [];
+  for (const k of await kvAnahtarlar()) if (k.startsWith('kuyruk:')) c.push(await kvAl(k));
+  kuyruk = c.filter(q => q && q.uid === ben.id).sort((a, b) => a.zaman < b.zaman ? -1 : 1);
+}
+
+let suren = null, tekrar = false;
+function esitle() {
+  if (suren) { tekrar = true; return suren; }
+  return suren = (async () => {
+    do { tekrar = false; await esitleBir(); } while (tekrar);
+  })().finally(() => suren = null);
+}
+async function esitleBir() {
+  sonHata = '';
+  try {
+    await kuyrukOku();
+    for (const q of [...kuyruk]) {
+      try { await depo.isaretGonder(q); }
+      catch (e) { if (agHatasi(e)) throw e; sonHata = 'Bazı işaretler gönderilemedi: ' + e.message; continue; }
+      // Sunucudaki kayıt hemen güncellensin ki kuyruktan çıkınca eski durum görünmesin.
+      const k = kapilar.get(q.kapi_id);
+      if (k && (!k.isaret_zamani || k.isaret_zamani <= q.zaman)) Object.assign(k, { durum: q.durum, firma: q.firma, notu: q.notu, isaretleyen: ben.ad, isaret_zamani: q.zaman });
+      await kvSil('kuyruk:' + q.id);
+      kuyruk = kuyruk.filter(x => x.id !== q.id);
+    }
+    // Son çekimden 10 sn geriden başla: aynı anda yazılan kayıtlar kaçmasın.
+    const sonra = depo.ortak && cekildi ? new Date(new Date(cekildi) - 10000).toISOString() : '';
+    const y = await depo.cek(sonra);
+    pdfler = y.pdfler;
+    if (!sonra) kapilar = new Map();
+    for (const k of y.kapilar) { kapilar.set(k.id, k); if (k.guncellendi > cekildi) cekildi = k.guncellendi; }
+    await kvYaz('onbellek', { pdfler, kapilar: [...kapilar.values()] });
+  } catch (e) {
+    sonHata = agHatasi(e) ? 'Bağlantı yok' : e.message;
+  }
+  durumYaz(); tazele();
+}
+const tamCek = () => { cekildi = ''; return esitle(); };
+
+function durumYaz() {
+  const d = $('durum'); d.hidden = !ben || !depo.ortak;
+  d.className = kuyruk.length || sonHata ? 'bekliyor' : '';
+  d.textContent = kuyruk.length ? `${kuyruk.length} işaret bekliyor` : sonHata === 'Bağlantı yok' ? 'Çevrimdışı' : sonHata ? 'Hata' : 'Kayıtlı';
+  d.title = sonHata;
+}
+let bilTimer;
+function bildir(m) { const b = $('bildirim'); b.textContent = m; b.className = 'var'; clearTimeout(bilTimer); bilTimer = setTimeout(() => b.className = '', 3500); }
+
+/* ---------- pencere ---------- */
+function ac(html) { const p = $('pencere'); p.innerHTML = html; if (!p.open) p.showModal(); return p; }
+const kapat = () => $('pencere').close();
+$('pencere').addEventListener('click', e => { if (e.target.id === 'pencere' || e.target.closest('[data-kapat]')) kapat(); });
+// Geri alınamayan işler için onay
+function onayla(soru, dugme) {
+  return new Promise(ok => {
+    const p = ac(`<div class="govde"><h2>${esc(soru)}</h2><div class="alt"><button class="dugme" data-kapat>Vazgeç</button><button class="dugme tehlike" id="evet">${esc(dugme)}</button></div></div>`);
+    let c = false;
+    $('evet').onclick = () => { c = true; kapat(); };
+    p.addEventListener('close', () => ok(c), { once: true });
+  });
+}
+
+/* ---------- giriş ---------- */
+function girisEkrani(yeni = false) {
+  $('baslik').textContent = 'Kapı pencere kontrol';
+  $('ana').innerHTML = `<div class="ic" style="max-width:420px"><h2>${yeni ? 'Kayıt ol' : 'Giriş yap'}</h2>
+  <form id="giris">${yeni ? '<label for="gAd">Ad soyad</label><input id="gAd" required maxlength="80" autocomplete="name">' : ''}
+  <label for="gPosta">E-posta</label><input id="gPosta" type="email" required autocomplete="username">
+  <label for="gSifre">Şifre</label><input id="gSifre" type="password" required minlength="8" autocomplete="${yeni ? 'new-password' : 'current-password'}">
+  <p class="hata" id="gHata" role="alert"></p>
+  <button class="dugme ana" style="width:100%">${yeni ? 'Kayıt ol' : 'Giriş yap'}</button></form>
+  <p><button class="dugme" id="gDegis" style="width:100%">${yeni ? 'Hesabım var, giriş yap' : 'Hesabım yok, kayıt ol'}</button></p></div>`;
+  $('gDegis').onclick = () => girisEkrani(!yeni);
+  $('giris').onsubmit = async e => {
+    e.preventDefault();
+    const d = e.submitter; if (d) d.disabled = true; $('gHata').textContent = '';
+    try {
+      if (yeni && !await depo.kayit($('gAd').value.trim(), $('gPosta').value.trim(), $('gSifre').value))
+        { girisEkrani(); bildir('E-postana gelen onay bağlantısına bas, sonra giriş yap.'); return; }
+      if (!yeni) await depo.giris($('gPosta').value.trim(), $('gSifre').value);
+      await basla();
+    } catch (h) {
+      $('gHata').textContent = /invalid login/i.test(h.message) ? 'E-posta veya şifre yanlış.' : /already registered/i.test(h.message) ? 'Bu e-posta zaten kayıtlı.'
+        : agHatasi(h) ? 'Bağlantı kurulamadı.' : h.message;
+      if (d) d.disabled = false;
+    }
+  };
+}
+
+$('menuDugme').onclick = () => {
+  ac(`<div class="govde"><h2>${esc(ben.ad)}</h2><p class="kucuk">${ben.rol === 'yonetici' ? 'Yönetici' : ben.rol === 'saha' ? 'Saha' : 'Onay bekliyor'}</p>
+  <div class="alt" style="flex-direction:column">${yonetici() && depo.ortak ? '<button class="dugme" id="mKisi">Kullanıcılar</button>' : ''}
+  <button class="dugme" id="mExcel">Excel indir</button>${depo.ortak ? '<button class="dugme" id="mCik">Çıkış yap</button>' : ''}<button class="dugme" data-kapat>Kapat</button></div></div>`);
+  $('mExcel').onclick = () => { kapat(); excel(); };
+  if ($('mKisi')) $('mKisi').onclick = () => { kapat(); location.hash = '#/kullanicilar'; };
+  if ($('mCik')) $('mCik').onclick = async () => {
+    if (kuyruk.length && !await onayla(`${kuyruk.length} işaret henüz gönderilmedi. Aynı hesapla bu telefondan tekrar girince gönderilir.`, 'Yine de çık')) return;
+    await depo.cikis(); location.hash = '#/'; location.reload();
+  };
+};
+$('durum').onclick = () => { bildir(sonHata || (kuyruk.length ? 'Gönderiliyor…' : 'Her şey kaydedildi.')); esitle(); };
+
+/* ---------- binalar ---------- */
+const say = (l, d) => l.filter(k => k.durum === d).length;
+function cubuk(l) {
+  const t = say(l, 'takili'), d = say(l, 'degil'), n = l.length || 1;
+  return `<div class="cubuk" role="img" aria-label="${t} takılı, ${d} takılı değil, ${l.length - t - d} bilgi yok"><i class="t" style="width:${t / n * 100}%"></i><i class="d" style="width:${d / n * 100}%"></i></div>`;
+}
+function binalarEkrani() {
+  $('baslik').textContent = 'Kapı pencere kontrol';
+  const l = binalar(), hepsi = [...kapilar.values()].map(hal);
+  $('ana').innerHTML = `<div class="ic"><h2>${hepsi.length ? `${say(hepsi, 'takili')} / ${hepsi.length} takılı` : 'Binalar'}</h2>
+  ${yonetici() ? '<p><button class="dugme ana" id="yukle">PDF yükle</button></p>' : ''}
+  ${l.map(b => {
+    const k = binaKapilari(b);
+    const tipler = Object.keys(TIP).map(t => [t, k.filter(x => x.tip === t)]).filter(x => x[1].length);
+    return `<a class="bina" href="#/b/${encodeURIComponent(b)}"><b>${esc(b)}</b>${cubuk(k)}<span class="adet">${say(k, 'takili')}/${k.length}</span>
+    <span class="kucuk">${tipler.map(([t, x]) => `${TIP[t]} ${say(x, 'takili')}/${x.length}`).join(' · ') || 'Kapı eklenmemiş'}${say(k, 'yok') ? ` · ${say(k, 'yok')} bilgi yok` : ''}</span></a>`;
+  }).join('') || `<p class="bos">${yonetici() ? 'Başlamak için kontrol PDF\'lerini yükle.' : 'Henüz PDF yüklenmemiş.'}</p>`}</div>`;
+  if ($('yukle')) $('yukle').onclick = yuklePenceresi;
+}
+
+/* ---------- PDF yükleme ---------- */
+function yuklePenceresi() {
+  ac(`<form id="yf"><h2>PDF yükle</h2><p class="kucuk">Kontrol PDF'lerindeki kapı etiketleri kendiliğinden bulunur. Etiketsiz çizimde kapıları planın üstüne dokunarak eklersin.</p>
+  <label for="yDosya">PDF dosyaları</label><input id="yDosya" type="file" accept="application/pdf,.pdf" multiple>
+  <label class="kutu"><input type="checkbox" id="yIsaret" checked> PDF'teki ✓ ve ✕ işaretlerini de al</label>
+  <div id="yListe"></div><p class="hata" id="yHata" role="alert"></p>
+  <div class="alt"><button type="button" class="dugme" data-kapat>Kapat</button><button class="dugme ana" id="yTamam" disabled>Yükle</button></div></form>`);
+  let is = [];
+  $('yDosya').onchange = async e => {
+    $('yTamam').disabled = true; $('yHata').textContent = ''; is = [];
+    $('yListe').innerHTML = '';
+    for (const dosya of e.target.files) {
+      const i = is.length, x = { dosya, id: crypto.randomUUID() }; is.push(x);
+      const bina = dosya.name.match(/(?:^|[^\d.])(\d\.\d+(?:\.\d+)?)(?!\d)/)?.[1] ?? '';
+      $('yListe').insertAdjacentHTML('beforeend', `<div class="dosya"><b>${esc(dosya.name)}</b><label for="yb${i}">Bina</label><input id="yb${i}" required maxlength="30" value="${esc(bina)}"><p class="kucuk" id="ys${i}">Okunuyor…</p></div>`);
+      try {
+        if (dosya.size > 50 * 1024 * 1024) throw new Error('Dosya 50 MB sınırını aşıyor');
+        Object.assign(x, await pdfOku(dosya, x.id, (n, t) => $('ys' + i) && ($('ys' + i).textContent = `Okunuyor: ${n}/${t}`)));
+        const t = Object.keys(TIP).map(t => [t, x.kapilar.filter(k => k.tip === t).length]).filter(y => y[1]);
+        x.ozet = `${x.sayfalar.length} sayfa · ${t.map(([k, n]) => `${n} ${TIP[k].toLocaleLowerCase('tr')}`).join(', ') || 'etiket bulunamadı, kapıları elle ekleyeceksin'}`;
+      } catch (h) { x.hata = true; x.ozet = 'Okunamadı: ' + h.message; }
+      if (!$('ys' + i)) return;              // pencere kapandı
+      $('ys' + i).textContent = x.ozet; $('ys' + i).className = x.hata ? 'hata' : 'kucuk';
+    }
+    $('yTamam').disabled = !is.some(x => !x.hata);
+  };
+  $('yf').onsubmit = async e => {
+    e.preventDefault(); $('yTamam').disabled = $('yDosya').disabled = true;
+    const isaretli = $('yIsaret').checked; let hata = 0;
+    for (const [i, x] of is.entries()) {
+      if (x.hata || x.bitti) continue;
+      const s = $('ys' + i), bina = $('yb' + i).value.trim(); s.textContent = 'Yükleniyor…';
+      try {
+        await depo.pdfYukle({ id: x.id, bina, ad: x.dosya.name, sayfalar: x.sayfalar }, x.dosya,
+          x.kapilar.map(k => isaretli ? k : { ...k, durum: 'yok' }));
+        await kvYaz('pdf:' + x.id, x.dosya); x.bitti = true; s.textContent = 'Yüklendi · ' + x.ozet;
+      } catch (h) { hata++; s.className = 'hata'; s.textContent = agHatasi(h) ? 'Bağlantı koptu, tekrar dene.' : 'Yüklenemedi: ' + h.message; }
+    }
+    await tamCek();
+    if (!hata) { kapat(); bildir('PDF yüklendi.'); }
+    else if ($('yTamam')) $('yTamam').disabled = false;
+  };
+}
+async function pdfBlob(pdf) {
+  const k = 'pdf:' + pdf.id; let b = await kvAl(k);
+  if (!b) { b = await depo.pdfIndir(pdf); await kvYaz(k, b).catch(() => {}); }   // yer yoksa yine de göster
+  return b;
+}
+
+/* ---------- bina: plan ve liste ---------- */
+let G = null;   // açık binanın görünümü
+function binaEkrani(bina, gorunum) {
+  if (G?.bina === bina && $('binaSayfa')) { G.gorunum = gorunum; return binaTazele(); }
+  G?.belge?.loadingTask.destroy();
+  G = { bina, gorunum, x: 0, y: 0, z: 1, cizim: 0, sec: null };
+  $('baslik').textContent = bina + ' binası';
+  $('ana').innerHTML = `<div id="binaSayfa"><div class="arac"><select id="sayfaSec" aria-label="Kat veya cephe"></select>
+  <div class="sekme"><button type="button" id="sPlan">Plan</button><button type="button" id="sListe">Liste</button></div>
+  ${yonetici() ? '<button type="button" class="dugme" id="binaMenu" aria-label="Bina işlemleri">⋯</button>' : ''}</div>
+  <div id="plan"><div id="tuvalKap"><canvas id="tuval"></canvas><div id="etiketler"></div></div><p id="planYazi" hidden></p>
+  <div id="planAlt"><button type="button" id="buyut" aria-label="Yakınlaştır">+</button><button type="button" id="kucult" aria-label="Uzaklaştır">−</button><button type="button" id="sigdir" aria-label="Sığdır">⤢</button></div></div>
+  <div id="liste" hidden></div></div>`;
+  $('sPlan').onclick = () => location.hash = '#/b/' + encodeURIComponent(bina);
+  $('sListe').onclick = () => location.hash = '#/b/' + encodeURIComponent(bina) + '/liste';
+  $('sayfaSec').onchange = e => { tercih.yaz('sayfa:' + bina, e.target.value); G.odak = null; sayfaAc(e.target.value); };
+  $('buyut').onclick = () => yakinlas(1.5); $('kucult').onclick = () => yakinlas(1 / 1.5); $('sigdir').onclick = sigdir;
+  if ($('binaMenu')) $('binaMenu').onclick = binaMenu;
+  planDokun(); binaTazele();
+}
+const sayfaAdi = (p, s) => (pdfler.filter(x => x.bina === p.bina).length > 1 ? p.ad.replace(/\.pdf$/i, '') + ' · ' : '') + s.baslik;
+function binaTazele() {
+  const plan = G.gorunum === 'plan';
+  $('plan').hidden = $('sayfaSec').hidden = !plan; $('liste').hidden = plan;
+  $('sPlan').setAttribute('aria-pressed', plan); $('sListe').setAttribute('aria-pressed', !plan);
+  if (!plan) return listeCiz();
+  const k = binaKapilari(G.bina), sec = $('sayfaSec');
+  const l = pdfler.filter(p => p.bina === G.bina).flatMap(p => p.sayfalar.map(s => {
+    const b = k.filter(x => x.yerler.some(y => y.pdf === p.id && y.sayfa === s.no));
+    return { v: p.id + ':' + s.no, n: b.length, ad: sayfaAdi(p, s) + (b.length ? ` (${say(b, 'takili')}/${b.length})` : '') };
+  }));
+  const html = l.map(o => `<option value="${esc(o.v)}">${esc(o.ad)}</option>`).join('');
+  if (sec.dataset.h !== html) { sec.innerHTML = html; sec.dataset.h = html; }
+  if (!l.length) { $('planYazi').hidden = false; $('planYazi').textContent = 'Bu binada PDF yok.'; return; }
+  const ister = G.sayfa ?? tercih.al('sayfa:' + G.bina);
+  const v = l.some(o => o.v === ister) ? ister : (l.find(o => o.n) ?? l[0]).v;
+  sec.value = v;
+  if (G.sayfa !== v) sayfaAc(v); else etiketCiz();
+}
+async function sayfaAc(v) {
+  const g = G, no = ++g.cizim; g.sayfa = v; $('sayfaSec').value = v;
+  const [pid, sn] = v.split(':'), pdf = pdfler.find(p => p.id === pid), s = pdf.sayfalar.find(x => x.no === +sn);
+  const kap = $('tuvalKap'); kap.style.width = s.w + 'px'; kap.style.height = s.h + 'px'; g.w = s.w; g.h = s.h;
+  const t = $('tuval'); t.width = t.width; etiketCiz();
+  if (g.odak) odakla(g.odak); else ilkGorunum();
+  const yazi = m => { if (G === g && no === g.cizim) { $('planYazi').hidden = !m; $('planYazi').textContent = m; } };
+  yazi('Plan açılıyor…');
+  try {
+    if (g.pdf !== pid) {
+      const blob = await pdfBlob(pdf); if (G !== g || no !== g.cizim) return;
+      const belge = await pdfAc(blob); if (G !== g || no !== g.cizim) return belge.loadingTask.destroy();
+      g.belge?.loadingTask.destroy(); g.belge = belge; g.pdf = pid;
+    }
+    const sayfa = await g.belge.getPage(+sn), gecici = document.createElement('canvas');
+    await sayfaCiz(sayfa, gecici); sayfa.cleanup();
+    if (G !== g || no !== g.cizim) return;
+    t.width = gecici.width; t.height = gecici.height; t.getContext('2d').drawImage(gecici, 0, 0); gecici.width = 0;
+    yazi('');
+  } catch (e) { yazi(agHatasi(e) ? 'Bu plan telefonda kayıtlı değil. Bağlantı gelince açılır.' : 'Plan açılamadı: ' + e.message); }
+}
+function etiketCiz() {
+  if (!G.sayfa) return;
+  const [pid, sn] = G.sayfa.split(':');
+  G.kutular = binaKapilari(G.bina).flatMap(k => k.yerler.filter(y => y.pdf === pid && y.sayfa === +sn).map(y => ({ k, y })));
+  $('etiketler').innerHTML = G.kutular.map(({ k, y }, i) => `<button type="button" data-i="${i}" class="etiket ${esc(k.tip)} ${esc(k.durum)}${k.bekler ? ' bekler' : ''}${G.sec === k.id || G.odak === k.id ? ' sec' : ''}"
+   aria-label="${esc(`${TIP[k.tip]} ${k.ad}, ${DURUM[k.durum][1]}`)}" style="left:${+y.x}px;top:${+y.y}px;width:${+y.w}px;height:${+y.h}px;font-size:${Math.min(y.h * .4, (y.w - y.h * .75) / (k.ad.length * .62 + .9)).toFixed(2)}px"><span>${esc(k.ad)}</span><em>${DURUM[k.durum][0]}</em><small>${esc(k.tedarik)}</small></button>`).join('');
+}
+const uygula = () => { $('tuvalKap').style.transform = `translate(${G.x}px,${G.y}px) scale(${G.z})`; };
+function sinirla() {
+  const p = $('plan'), W = p.clientWidth, H = p.clientHeight;
+  G.z = Math.min(8, Math.max(Math.min(W / G.w, H / G.h) * .8, G.z));
+  G.x = Math.min(W * .7, Math.max(W * .3 - G.w * G.z, G.x)); G.y = Math.min(H * .7, Math.max(H * .3 - G.h * G.z, G.y));
+  uygula();
+}
+function sigdir() {
+  const p = $('plan'), W = p.clientWidth, H = p.clientHeight; if (!W || !G.w) return;
+  G.z = Math.min(W / G.w, H / G.h); G.x = (W - G.w * G.z) / 2; G.y = (H - G.h * G.z) / 2; uygula();
+}
+// Dar ekranda sayfanın tamamı okunmaz: kapıların bulunduğu bölgeyle başla.
+function ilkGorunum() {
+  const p = $('plan'), W = p.clientWidth, H = p.clientHeight, k = (G.kutular ?? []).map(b => b.y);
+  if (W > 700 || !k.length) return sigdir();
+  const x0 = Math.min(...k.map(y => y.x)) - 20, y0 = Math.min(...k.map(y => y.y)) - 30, x1 = Math.max(...k.map(y => y.x + y.w)) + 20, y1 = Math.max(...k.map(y => y.y + y.h)) + 30;
+  G.z = Math.min(1.6, Math.max(Math.min(W / (x1 - x0), H / (y1 - y0)), Math.min(W / G.w, H / G.h)));
+  G.x = W / 2 - (x0 + x1) / 2 * G.z; G.y = H / 2 - (y0 + y1) / 2 * G.z; uygula();
+}
+function yakinlas(o, cx = $('plan').clientWidth / 2, cy = $('plan').clientHeight / 2) {
+  const e = G.z; G.z = Math.min(8, Math.max(.05, e * o)); const f = G.z / e;
+  G.x = cx - (cx - G.x) * f; G.y = cy - (cy - G.y) * f; sinirla();
+}
+function odakla(id) {
+  const k = G.kutular.find(b => b.k.id === id); if (!k) return sigdir();
+  const p = $('plan'); G.z = Math.min(8, 130 / k.y.w);
+  G.x = p.clientWidth / 2 - (k.y.x + k.y.w / 2) * G.z; G.y = p.clientHeight / 2 - (k.y.y + k.y.h / 2) * G.z; uygula();
+}
+function planDokun() {
+  const p = $('plan'), par = new Map(); let bas = null, oynadi = false;
+  const yer = e => { const r = p.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+  const olc = () => { const [a, b] = [...par.values()]; return b ? { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, d: Math.hypot(a.x - b.x, a.y - b.y) || 1 } : { ...a, d: 0 }; };
+  p.addEventListener('pointerdown', e => {
+    if (e.target.closest('#planAlt')) return;
+    if (!par.size) oynadi = false; else oynadi = true;
+    par.set(e.pointerId, yer(e)); bas = olc(); bas.ilk = { ...bas };
+    p.setPointerCapture(e.pointerId);
+  });
+  p.addEventListener('pointermove', e => {
+    if (!par.has(e.pointerId)) return;
+    par.set(e.pointerId, yer(e)); const s = olc();
+    if (!oynadi && Math.hypot(s.x - bas.ilk.x, s.y - bas.ilk.y) < 8) return;
+    oynadi = true; G.x += s.x - bas.x; G.y += s.y - bas.y;
+    if (bas.d && s.d) yakinlas(s.d / bas.d, s.x, s.y); else sinirla();
+    bas = { ...s, ilk: bas.ilk };
+  });
+  const birak = e => {
+    if (!par.has(e.pointerId)) return;
+    const s = yer(e); par.delete(e.pointerId);
+    if (par.size) { bas = olc(); bas.ilk = { ...bas }; return; }
+    if (e.type === 'pointerup' && !oynadi) dokundu(s);
+  };
+  p.addEventListener('pointerup', birak); p.addEventListener('pointercancel', birak);
+  p.addEventListener('wheel', e => { e.preventDefault(); const s = yer(e); yakinlas(Math.exp(-e.deltaY * .002), s.x, s.y); }, { passive: false });
+  $('etiketler').addEventListener('click', e => { const b = e.target.closest('[data-i]'); if (b && e.detail === 0) kapiPenceresi(G.kutular[b.dataset.i].k.id); });
+}
+// Uzaktan bakarken etiketler parmaktan küçüktür: dokunulan yere en yakın kapı seçilir.
+function dokundu(s) {
+  const x = (s.x - G.x) / G.z, y = (s.y - G.y) / G.z;
+  if (G.ekle) { if (x >= 0 && y >= 0 && x <= G.w && y <= G.h) yeniKapi(x, y); return; }
+  let en = null, ed = 24 / G.z;
+  for (const b of G.kutular ?? []) {
+    const d = Math.hypot(Math.max(b.y.x - x, 0, x - b.y.x - b.y.w), Math.max(b.y.y - y, 0, y - b.y.y - b.y.h));
+    if (d < ed) { ed = d; en = b; }
+  }
+  if (en) kapiPenceresi(en.k.id);
+}
+function listeCiz() {
+  const e = $('liste');
+  if (!e.firstChild) {
+    e.innerHTML = `<div class="arac"><input id="ara" type="search" placeholder="Numara ara" aria-label="Numara ara"><select id="sDurum" aria-label="Duruma göre süz"><option value="">Hepsi</option>${Object.entries(DURUM).map(([k, v]) => `<option value="${k}">${v[1]}</option>`).join('')}</select>
+    <select id="sTip" aria-label="Tipe göre süz"><option value="">Her tip</option>${Object.entries(TIP).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></div><div id="siralar"></div>`;
+    $('ara').oninput = $('sDurum').onchange = $('sTip').onchange = listeCiz;
+    $('siralar').onclick = o => { const b = o.target.closest('[data-id]'); if (b) kapiPenceresi(b.dataset.id); };
+  }
+  const a = $('ara').value.trim().toLocaleLowerCase('tr'), d = $('sDurum').value, t = $('sTip').value;
+  const l = binaKapilari(G.bina).filter(k => (!d || k.durum === d) && (!t || k.tip === t) && k.ad.toLocaleLowerCase('tr').includes(a));
+  $('siralar').innerHTML = l.map(k => `<button type="button" class="sira" data-id="${esc(k.id)}"><em class="${esc(k.durum)}" aria-label="${DURUM[k.durum][1]}">${DURUM[k.durum][0]}</em>
+   <span><b>${esc(k.ad)}</b> <span class="kucuk">${TIP[k.tip]} · ${esc(k.olcu)}</span>${k.notu ? `<br><span class="kucuk">${esc(k.notu)}</span>` : ''}</span><span class="kucuk">${esc(k.bekler ? 'bekliyor' : k.firma)}</span></button>`).join('') || '<p class="bos">Eşleşen kapı yok.</p>';
+}
+
+/* ---------- işaretleme ---------- */
+function kapiPenceresi(id) {
+  const k = hal(kapilar.get(id)); G.sec = id; G.odak = null; if (G.gorunum === 'plan') etiketCiz();
+  const yerler = k.yerler.map(y => { const p = pdfler.find(p => p.id === y.pdf), s = p?.sayfalar.find(s => s.no === y.sayfa); return s && { v: y.pdf + ':' + y.sayfa, ad: sayfaAdi(p, s) }; }).filter(Boolean);
+  const p = ac(`<form id="kf"><h2>${esc(k.ad)}</h2><p class="kucuk" style="margin:2px 0">${[TIP[k.tip], k.olcu && k.olcu + ' mm', k.tedarik && 'Tedarik: ' + TEDARIK[k.tedarik]].filter(Boolean).map(esc).join(' · ')}</p>
+  <fieldset class="uclu buyukce" aria-label="Durum">${Object.entries(DURUM).map(([v, [i, a]]) => `<label><input type="radio" name="durum" value="${v}" ${k.durum === v ? 'checked' : ''}><span><b>${i}</b>${a}</span></label>`).join('')}</fieldset>
+  <div id="kFirma"><label id="fl">Montajı yapan</label><fieldset class="uclu" aria-labelledby="fl">${['Embay', 'ESTA', ''].map(v => `<label><input type="radio" name="firma" value="${v}"><span>${v || 'Bilinmiyor'}</span></label>`).join('')}</fieldset></div>
+  <label for="kNot">Not</label><textarea id="kNot" rows="2" maxlength="1000">${esc(k.notu)}</textarea>
+  <p class="kucuk">${k.isaret_zamani ? `Son işaret: ${esc(k.isaretleyen)}, ${tarih(k.isaret_zamani)}${k.bekler ? ' (gönderilmeyi bekliyor)' : ''}` : 'Uygulamada henüz işaretlenmedi. Görünen durum PDF\'ten geliyor.'}</p>
+  <div class="alt"><button type="button" class="dugme" data-kapat>Kapat</button><button class="dugme ana">Kaydet</button></div>
+  <details id="kGecmis"><summary class="kucuk" style="padding:12px 0">Geçmiş ve yerler</summary><div id="kGec" class="kucuk"></div>
+  <div class="satir">${yerler.map((y, i) => `<button type="button" class="dugme" data-yer="${i}">${esc(y.ad)}</button>`).join('')}${yonetici() ? '<button type="button" class="dugme tehlike" id="kSil">Kapıyı sil</button>' : ''}</div></details></form>`);
+  const f = $('kf').elements, firma = k.isaret_zamani ? k.firma : k.firma || tercih.al('firma') || '';
+  for (const r of f.firma) r.checked = r.value === firma;
+  const goster = () => $('kFirma').hidden = f.durum.value !== 'takili';
+  $('kf').addEventListener('change', goster); goster();
+  p.addEventListener('close', () => { if (G) { G.sec = null; if (G.gorunum === 'plan' && $('etiketler')) etiketCiz(); } }, { once: true });
+  $('kf').onsubmit = async e => {
+    e.preventDefault();
+    const durum = f.durum.value, q = { id: crypto.randomUUID(), uid: ben.id, kapi_id: id, durum, firma: durum === 'takili' ? f.firma.value : '', notu: $('kNot').value.trim(), zaman: new Date().toISOString() };
+    if (q.firma) tercih.yaz('firma', q.firma);
+    try { await kvYaz('kuyruk:' + q.id, q); } catch (h) { return bildir('Kaydedilemedi: ' + h.message); }
+    kuyruk.push(q); kapat(); bildir(`${k.ad}: ${DURUM[durum][1]}`); durumYaz(); tazele(); esitle();
+  };
+  $('kGecmis').ontoggle = async () => {
+    const h = $('kGec'); if (!$('kGecmis').open || h.dataset.ok) return; h.dataset.ok = 1; h.textContent = 'Yükleniyor…';
+    try { const l = await depo.gecmis(id); h.innerHTML = l.map(g => `<p>${tarih(g.zaman)} · ${esc(g.kullanici_ad)} · ${esc(DURUM[g.durum]?.[1])}${g.firma ? ' · ' + esc(g.firma) : ''}${g.notu ? ' · ' + esc(g.notu) : ''}</p>`).join('') || '<p>Kayıt yok.</p>'; }
+    catch { h.textContent = 'Geçmiş için bağlantı gerekli.'; }
+  };
+  $('kf').addEventListener('click', e => {
+    const b = e.target.closest('[data-yer]'); if (!b) return;
+    const v = yerler[b.dataset.yer].v; kapat();
+    G.odak = id; G.gorunum = 'plan'; G.sayfa = null; tercih.yaz('sayfa:' + G.bina, v);
+    if (location.hash.endsWith('/liste')) $('sPlan').click(); else binaTazele();
+  });
+  if ($('kSil')) $('kSil').onclick = async () => {
+    if (!await onayla(`${k.ad} ve işaret geçmişi silinsin mi?`, 'Sil')) return;
+    try { await depo.kapiSil(id); await tamCek(); bildir('Silindi.'); } catch (h) { bildir('Silinemedi: ' + h.message); }
+  };
+}
+
+/* ---------- yönetici: kapı ekleme, PDF silme ---------- */
+let sonKapi = { ad: '', tip: 'kapi', olcu: '', tedarik: '' };
+const sonraki = a => { const y = a.replace(/-(\d+)$/, (_, n) => '-' + (+n + 1)); return y === a ? '' : y; };
+function yeniKapi(x, y) {
+  const o = sonKapi;
+  ac(`<form id="ef"><h2>Kapı ekle</h2><label for="eAd">Numara</label><input id="eAd" required maxlength="40" value="${esc(sonraki(o.ad))}" placeholder="1.1.1-1" autocomplete="off">
+  <p class="kucuk">Bu numara binada varsa yeni kapı açılmaz, bu yer ona eklenir.</p>
+  <label for="eTip">Tip</label><select id="eTip">${Object.entries(TIP).map(([k, v]) => `<option value="${k}" ${o.tip === k ? 'selected' : ''}>${v}</option>`).join('')}</select>
+  <label for="eOlcu">Ölçü, mm</label><input id="eOlcu" maxlength="20" value="${esc(o.olcu)}" placeholder="1120×2160">
+  <label for="eTed">Tedarik</label><select id="eTed"><option value="">Belirsiz</option>${Object.entries(TEDARIK).map(([k, v]) => `<option value="${k}" ${o.tedarik === k ? 'selected' : ''}>${v}</option>`).join('')}</select>
+  <p class="hata" id="eHata" role="alert"></p><div class="alt"><button type="button" class="dugme" data-kapat>Vazgeç</button><button class="dugme ana">Ekle</button></div></form>`);
+  $('ef').onsubmit = async e => {
+    e.preventDefault(); e.submitter.disabled = true;
+    const [pdf, s] = G.sayfa.split(':'), w = G.w * .055, h = w * .32;
+    const k = { ad: $('eAd').value.trim(), tip: $('eTip').value, olcu: $('eOlcu').value.trim().replace(/[xх*]/gi, '×'), tedarik: $('eTed').value };
+    try {
+      await depo.kapiEkle(G.bina, { ...k, durum: 'yok', yerler: [{ pdf, sayfa: +s, x: +(x - w / 2).toFixed(1), y: +(y - h / 2).toFixed(1), w: +w.toFixed(1), h: +h.toFixed(1) }] });
+      sonKapi = k; kapat(); await esitle(); bildir(k.ad + ' eklendi.');
+    } catch (h) { $('eHata').textContent = agHatasi(h) ? 'Kapı eklemek için bağlantı gerekli.' : h.message; e.submitter.disabled = false; }
+  };
+}
+function binaMenu() {
+  const l = pdfler.filter(p => p.bina === G.bina);
+  ac(`<div class="govde"><h2>${esc(G.bina)} binası</h2><div class="alt" style="flex-direction:column">
+  <button class="dugme" id="bEkle">${G.ekle ? 'Kapı eklemeyi bitir' : 'Planda kapı ekle'}</button><button class="dugme" id="bExcel">Bu binanın Excel'ini indir</button>
+  ${l.map((p, i) => `<button class="dugme tehlike" data-pdf="${i}">PDF'i sil: ${esc(p.ad)}</button>`).join('')}<button class="dugme" data-kapat>Kapat</button></div></div>`);
+  $('bEkle').onclick = () => {
+    G.ekle = !G.ekle; $('plan').classList.toggle('ekle', G.ekle); kapat();
+    if (G.gorunum !== 'plan') $('sPlan').click();
+    bildir(G.ekle ? 'Kapının yerine dokun. Bitince ⋯ menüsünden kapat.' : 'Kapı ekleme kapandı.');
+  };
+  $('bExcel').onclick = () => { kapat(); excel(G.bina); };
+  for (const b of document.querySelectorAll('[data-pdf]')) b.onclick = async () => {
+    const p = l[b.dataset.pdf];
+    if (!await onayla(`${p.ad} silinsin mi? Sahada işaretlenmemiş kapıları da silinir, işaretlenenler listede kalır.`, 'Sil')) return;
+    try { await depo.pdfSil(p); await kvSil('pdf:' + p.id); if (G) G.sayfa = null; await tamCek(); bildir('PDF silindi.'); }
+    catch (h) { bildir('Silinemedi: ' + h.message); }
+  };
+}
+
+/* ---------- kullanıcılar ---------- */
+async function kullanicilarEkrani() {
+  $('baslik').textContent = 'Kullanıcılar'; $('ana').innerHTML = '<p class="bos">Yükleniyor…</p>';
+  try {
+    const l = await depo.kullanicilar();
+    if (location.hash !== '#/kullanicilar') return;
+    $('ana').innerHTML = `<div class="ic"><p class="kucuk">Kayıt olan kişi, sen "Saha" veya "Yönetici" seçene kadar hiçbir şey göremez.</p>${l.map((u, i) => `<div class="dosya"><b>${esc(u.ad)}</b> <span class="kucuk">${esc(u.eposta)}</span>
+    ${u.id === ben.id ? '<p class="kucuk">Yönetici (sen)</p>' : `<label for="r${i}">Yetki</label><select id="r${i}" data-u="${i}">${[['bekliyor', 'Kapalı (onay bekliyor)'], ['saha', 'Saha: işaretler'], ['yonetici', 'Yönetici: her şey']].map(([v, a]) => `<option value="${v}" ${u.rol === v ? 'selected' : ''}>${a}</option>`).join('')}</select>`}</div>`).join('')}</div>`;
+    for (const s of document.querySelectorAll('[data-u]')) s.onchange = async () => {
+      const u = l[s.dataset.u];
+      try { await depo.rolVer(u.id, s.value); u.rol = s.value; bildir('Yetki kaydedildi.'); } catch (h) { s.value = u.rol; bildir('Kaydedilemedi: ' + h.message); }
+    };
+  } catch (e) { $('ana').innerHTML = `<p class="bos">${agHatasi(e) ? 'Bağlantı yok.' : esc(e.message)}</p>`; }
+}
+
+/* ---------- Excel ---------- */
+async function excel(bina) {
+  try {
+    if (!window.writeXlsxFile) await new Promise((ok, h) => { const s = document.createElement('script'); s.src = 'vendor/write-excel-file.min.js'; s.onload = ok; s.onerror = () => h(new Error('Excel bileşeni açılamadı')); document.head.append(s); });
+    const b = l => l.map(value => ({ value, fontWeight: 'bold' })), bl = bina ? [bina] : binalar();
+    const ozet = [b(['Bina', 'Tip', 'Toplam', 'Takılı', 'Embay', 'ESTA', 'Firma belirsiz', 'Takılı değil', 'Bilgi yok'])];
+    const liste = [b(['Bina', 'Numara', 'Tip', 'Ölçü, mm', 'Tedarik', 'Durum', 'Montajı yapan', 'Not', 'İşaretleyen', 'İşaret zamanı'])];
+    for (const x of bl) {
+      const k = binaKapilari(x);
+      for (const t in TIP) {
+        const l = k.filter(y => y.tip === t); if (!l.length) continue;
+        const m = l.filter(y => y.durum === 'takili'), f = a => m.filter(y => y.firma === a).length;
+        ozet.push([x, TIP[t], l.length, m.length, f('Embay'), f('ESTA'), f(''), say(l, 'degil'), say(l, 'yok')].map(value => ({ value })));
+      }
+      for (const y of k) liste.push([x, y.ad, TIP[y.tip], y.olcu, TEDARIK[y.tedarik] ?? '', DURUM[y.durum][1], y.firma, y.notu, y.isaretleyen, tarih(y.isaret_zamani)].map(value => ({ value: value || null })));
+    }
+    const blob = await window.writeXlsxFile([
+      { sheet: 'Özet', data: ozet, columns: [8, 12, 9, 9, 9, 9, 14, 13, 11].map(width => ({ width })), stickyRowsCount: 1 },
+      { sheet: 'Liste', data: liste, columns: [8, 12, 12, 13, 11, 13, 15, 40, 20, 18].map(width => ({ width })), stickyRowsCount: 1 },
+    ]).toBlob();
+    const a = document.createElement('a'), n = new Date(); a.href = URL.createObjectURL(blob);
+    a.download = `Kapi_kontrol_${bina ? bina + '_' : ''}${[n.getDate(), n.getMonth() + 1, n.getFullYear()].map(s => String(s).padStart(2, '0')).join('-')}.xlsx`;
+    a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  } catch (e) { bildir('Excel hazırlanamadı: ' + e.message); }
+}
+
+/* ---------- yönlendirme ---------- */
+function yonlendir() {
+  if (!ben) return;
+  const [, a, b, c] = location.hash.split('/');
+  $('geri').hidden = !a;
+  if (a === 'b' && b) return binaEkrani(decodeURIComponent(b), c === 'liste' ? 'liste' : 'plan');
+  G?.belge?.loadingTask.destroy(); G = null;
+  if (a === 'kullanicilar' && yonetici() && depo.ortak) return kullanicilarEkrani();
+  binalarEkrani();
+}
+// Yeni veri gelince açık ekranı bozmadan yeniler.
+function tazele() {
+  if (!ben || ben.rol === 'bekliyor') return;
+  if (G) binaTazele(); else if (location.hash !== '#/kullanicilar') { const y = $('ana').scrollTop; yonlendir(); $('ana').scrollTop = y; }
+}
+async function basla() {
+  try { ben = await depo.oturum(); } catch (e) { $('ana').innerHTML = `<p class="bos">Açılamadı: ${esc(e.message)}</p>`; return; }
+  $('deneme').hidden = depo.ortak; $('menuDugme').hidden = !ben;
+  if (!ben) return girisEkrani();
+  if (ben.rol === 'bekliyor') {
+    $('ana').innerHTML = '<div class="ic"><h2>Onay bekleniyor</h2><p>Kaydın alındı. Yönetici yetki verince binalar burada açılır.</p><button class="dugme ana" id="yenile">Tekrar bak</button></div>';
+    $('yenile').onclick = () => basla(); return;
+  }
+  const o = await kvAl('onbellek'); if (o) { pdfler = o.pdfler; kapilar = new Map(o.kapilar.map(k => [k.id, k])); }
+  await kuyrukOku(); durumYaz(); yonlendir(); await tamCek();
+}
+addEventListener('hashchange', yonlendir);
+addEventListener('online', () => ben && esitle());
+addEventListener('resize', () => { if (G?.w) sinirla(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && ben && ben.rol !== 'bekliyor') esitle(); });
+setInterval(() => { if (!document.hidden && ben && ben.rol !== 'bekliyor' && depo.ortak) esitle(); }, 30000);
+navigator.storage?.persist?.();
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+basla();

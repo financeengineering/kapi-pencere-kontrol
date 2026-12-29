@@ -1,0 +1,186 @@
+-- Kapı pencere kontrol: Supabase kurulumu.
+-- Supabase > SQL Editor içinde tamamını bir kez çalıştırın. Tekrar çalıştırmak kayıtları silmez.
+
+create table if not exists public.kullanicilar (
+  id uuid primary key references auth.users(id) on delete cascade,
+  ad text not null default '',
+  eposta text not null default '',
+  rol text not null default 'bekliyor' check (rol in ('bekliyor','saha','yonetici')),
+  kayit_zamani timestamptz not null default now()
+);
+
+create table if not exists public.pdfler (
+  id uuid primary key,
+  bina text not null,
+  ad text not null,
+  yol text not null,
+  sayfalar jsonb not null,
+  yukleme_zamani timestamptz not null default now()
+);
+
+create table if not exists public.kapilar (
+  id uuid primary key default gen_random_uuid(),
+  bina text not null,
+  ad text not null,
+  tip text not null check (tip in ('kapi','buyuk','pencere')),
+  olcu text not null default '',
+  tedarik text not null default '' check (tedarik in ('','S','E')),
+  yerler jsonb not null default '[]',
+  durum text not null default 'yok' check (durum in ('takili','degil','yok')),
+  firma text not null default '' check (firma in ('','Embay','ESTA')),
+  notu text not null default '',
+  isaretleyen text not null default '',
+  isaret_zamani timestamptz,
+  guncellendi timestamptz not null default now(),
+  unique (bina, ad)
+);
+create index if not exists kapilar_guncellendi on public.kapilar (guncellendi);
+
+create table if not exists public.isaretler (
+  id uuid primary key,
+  kapi_id uuid not null references public.kapilar(id) on delete cascade,
+  durum text not null,
+  firma text not null,
+  notu text not null,
+  kullanici_id uuid,
+  kullanici_ad text not null,
+  zaman timestamptz not null
+);
+create index if not exists isaretler_kapi on public.isaretler (kapi_id, zaman desc);
+
+-- Oturumdaki kişinin rolü. Kayıt yoksa 'bekliyor'.
+create or replace function public.rolum() returns text
+language sql stable security definer set search_path = '' as $$
+  select coalesce((select rol from public.kullanicilar where id = auth.uid()), 'bekliyor')
+$$;
+
+-- İlk kayıt olan kişi yönetici olur, sonrakiler onay bekler.
+create or replace function public.yeni_kullanici() returns trigger
+language plpgsql security definer set search_path = '' as $$
+begin
+  lock table public.kullanicilar in share row exclusive mode;
+  insert into public.kullanicilar (id, ad, eposta, rol)
+  values (new.id,
+          left(coalesce(nullif(trim(new.raw_user_meta_data->>'ad'), ''), split_part(new.email, '@', 1)), 80),
+          coalesce(new.email, ''),
+          case when exists (select 1 from public.kullanicilar) then 'bekliyor' else 'yonetici' end)
+  on conflict (id) do nothing;
+  return new;
+end $$;
+drop trigger if exists yeni_kullanici on auth.users;
+create trigger yeni_kullanici after insert on auth.users
+  for each row execute function public.yeni_kullanici();
+
+-- Sahadan gelen işaret. Aynı kayıt iki kez gelirse bir kez yazılır;
+-- çevrimdışı bekleyip geç gelen eski işaret, daha yeni işaretin üstüne yazmaz.
+create or replace function public.isaretle(
+  p_id uuid, p_kapi uuid, p_durum text, p_firma text, p_not text, p_zaman timestamptz
+) returns void
+language plpgsql security definer set search_path = '' as $$
+declare
+  v_ad text;
+  v_zaman timestamptz := least(p_zaman, now());
+begin
+  if public.rolum() not in ('saha','yonetici') then
+    raise exception 'Yetkiniz yok' using errcode = '42501';
+  end if;
+  perform 1 from public.kapilar where id = p_kapi for update;
+  if not found then return; end if;
+  select ad into v_ad from public.kullanicilar where id = auth.uid();
+  insert into public.isaretler (id, kapi_id, durum, firma, notu, kullanici_id, kullanici_ad, zaman)
+  values (p_id, p_kapi, p_durum, p_firma, left(p_not, 1000), auth.uid(), v_ad, v_zaman)
+  on conflict (id) do nothing;
+  if not found then return; end if;
+  update public.kapilar
+     set durum = p_durum, firma = p_firma, notu = left(p_not, 1000),
+         isaretleyen = v_ad, isaret_zamani = v_zaman, guncellendi = clock_timestamp()
+   where id = p_kapi and (isaret_zamani is null or isaret_zamani <= v_zaman);
+end $$;
+
+-- PDF'ten okunan veya elle eklenen kapıları binaya işler.
+-- Aynı bina ve numara varsa yeri eklenir, sahada verilmiş işaret korunur.
+create or replace function public.kapi_ekle(p_bina text, p_liste jsonb) returns void
+language plpgsql security definer set search_path = '' as $$
+begin
+  if public.rolum() <> 'yonetici' then
+    raise exception 'Yetkiniz yok' using errcode = '42501';
+  end if;
+  insert into public.kapilar as k (bina, ad, tip, olcu, tedarik, yerler, durum)
+  select p_bina, x.ad, x.tip, coalesce(x.olcu,''), coalesce(x.tedarik,''), coalesce(x.yerler,'[]'), coalesce(x.durum,'yok')
+    from jsonb_to_recordset(p_liste) as x(ad text, tip text, olcu text, tedarik text, yerler jsonb, durum text)
+  on conflict (bina, ad) do update
+     set tip = excluded.tip,
+         olcu = coalesce(nullif(excluded.olcu, ''), k.olcu),
+         tedarik = coalesce(nullif(excluded.tedarik, ''), k.tedarik),
+         yerler = k.yerler || excluded.yerler,
+         durum = case when k.isaret_zamani is null and excluded.durum <> 'yok' then excluded.durum else k.durum end,
+         guncellendi = clock_timestamp();
+end $$;
+
+-- PDF'i siler. Başka PDF'te yeri kalmayan ve sahada hiç işaretlenmemiş kapılar da silinir.
+create or replace function public.pdf_sil(p_pdf uuid) returns void
+language plpgsql security definer set search_path = '' as $$
+begin
+  if public.rolum() <> 'yonetici' then
+    raise exception 'Yetkiniz yok' using errcode = '42501';
+  end if;
+  update public.kapilar k
+     set yerler = coalesce((select jsonb_agg(y) from jsonb_array_elements(k.yerler) y where y->>'pdf' <> p_pdf::text), '[]'),
+         guncellendi = clock_timestamp()
+   where k.yerler @> jsonb_build_array(jsonb_build_object('pdf', p_pdf::text));
+  delete from public.kapilar where yerler = '[]' and isaret_zamani is null
+     and bina = (select bina from public.pdfler where id = p_pdf);
+  delete from public.pdfler where id = p_pdf;
+end $$;
+
+alter table public.kullanicilar enable row level security;
+alter table public.pdfler       enable row level security;
+alter table public.kapilar      enable row level security;
+alter table public.isaretler    enable row level security;
+
+revoke all on public.kullanicilar, public.pdfler, public.kapilar, public.isaretler from anon, authenticated;
+grant select on public.kullanicilar, public.pdfler, public.kapilar, public.isaretler to authenticated;
+grant update (rol, ad) on public.kullanicilar to authenticated;
+grant insert on public.pdfler to authenticated;
+grant delete on public.kapilar to authenticated;
+
+drop policy if exists oku on public.kullanicilar;
+create policy oku on public.kullanicilar for select to authenticated
+  using (id = (select auth.uid()) or (select public.rolum()) = 'yonetici');
+drop policy if exists rol_ver on public.kullanicilar;
+create policy rol_ver on public.kullanicilar for update to authenticated
+  using ((select public.rolum()) = 'yonetici' and id <> (select auth.uid()))
+  with check ((select public.rolum()) = 'yonetici' and id <> (select auth.uid()));
+
+drop policy if exists oku on public.pdfler;
+create policy oku on public.pdfler for select to authenticated using ((select public.rolum()) in ('saha','yonetici'));
+drop policy if exists ekle on public.pdfler;
+create policy ekle on public.pdfler for insert to authenticated with check ((select public.rolum()) = 'yonetici');
+
+drop policy if exists oku on public.kapilar;
+create policy oku on public.kapilar for select to authenticated using ((select public.rolum()) in ('saha','yonetici'));
+drop policy if exists sil on public.kapilar;
+create policy sil on public.kapilar for delete to authenticated using ((select public.rolum()) = 'yonetici');
+
+drop policy if exists oku on public.isaretler;
+create policy oku on public.isaretler for select to authenticated using ((select public.rolum()) in ('saha','yonetici'));
+
+revoke execute on function public.rolum(), public.yeni_kullanici(),
+  public.isaretle(uuid,uuid,text,text,text,timestamptz),
+  public.kapi_ekle(text,jsonb), public.pdf_sil(uuid) from public, anon;
+grant execute on function public.rolum(),
+  public.isaretle(uuid,uuid,text,text,text,timestamptz),
+  public.kapi_ekle(text,jsonb), public.pdf_sil(uuid) to authenticated;
+
+-- PDF dosyaları: herkese kapalı, yalnızca onaylı kullanıcılar okur.
+insert into storage.buckets (id, name, public) values ('pdfler', 'pdfler', false)
+on conflict (id) do update set public = false;
+drop policy if exists kpk_oku on storage.objects;
+create policy kpk_oku on storage.objects for select to authenticated
+  using (bucket_id = 'pdfler' and (select public.rolum()) in ('saha','yonetici'));
+drop policy if exists kpk_yukle on storage.objects;
+create policy kpk_yukle on storage.objects for insert to authenticated
+  with check (bucket_id = 'pdfler' and (select public.rolum()) = 'yonetici');
+drop policy if exists kpk_sil on storage.objects;
+create policy kpk_sil on storage.objects for delete to authenticated
+  using (bucket_id = 'pdfler' and (select public.rolum()) = 'yonetici');

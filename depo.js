@@ -1,0 +1,152 @@
+// Veri katmanı. İki uygulaması var: Supabase (ortak kayıt) ve yerel (deneme modu).
+import { SUPABASE_URL, SUPABASE_ANAHTAR } from './config.js';
+
+/* ---- tarayıcı içi küçük anahtar-değer deposu ---- */
+const acik = new Promise((ok, hata) => {
+  const r = indexedDB.open('kapi-kontrol', 1);
+  r.onupgradeneeded = () => r.result.createObjectStore('kv');
+  r.onsuccess = () => ok(r.result);
+  r.onerror = () => hata(r.error);
+});
+const kv = (mod, is) => acik.then(db => new Promise((ok, hata) => {
+  const t = db.transaction('kv', mod), r = is(t.objectStore('kv'));
+  t.oncomplete = () => ok(r?.result);
+  t.onerror = t.onabort = () => hata(t.error);
+}));
+export const kvAl = k => kv('readonly', s => s.get(k));
+export const kvYaz = (k, v) => kv('readwrite', s => s.put(v, k));
+export const kvSil = k => kv('readwrite', s => s.delete(k));
+export const kvAnahtarlar = () => kv('readonly', s => s.getAllKeys());
+
+export const agHatasi = e => !navigator.onLine ||
+  /fetch|network|load failed|timeout|abort/i.test(`${e?.name} ${e?.message}`) || (e?.status ?? 0) >= 500;
+
+/* ---- Supabase ---- */
+function supabaseDepo() {
+  const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANAHTAR);
+  const al = async sorgu => {
+    const { data, error, status } = await sorgu;
+    if (error) throw Object.assign(new Error(error.message), { status: status || error.status || 0, code: error.code });
+    return data;
+  };
+  const hepsi = async yap => {          // sunucu tek seferde en çok 1000 satır verir
+    const c = [];
+    for (let i = 0; ; i += 1000) {
+      const d = await al(yap().range(i, i + 999));
+      c.push(...d);
+      if (d.length < 1000) return c;
+    }
+  };
+  return {
+    ortak: true,
+    async oturum() {
+      const { data: { session }, error } = await sb.auth.getSession();
+      if (!session) {
+        // Bağlantı yokken süresi dolan oturum yenilenemez; son bilinen kişiyle çalışmaya devam.
+        return !navigator.onLine || (error && agHatasi(error)) ? (await kvAl('ben')) ?? null : null;
+      }
+      try {
+        const k = await al(sb.from('kullanicilar').select('id,ad,eposta,rol').eq('id', session.user.id).maybeSingle());
+        if (!k) return { id: session.user.id, ad: session.user.email, rol: 'bekliyor' };
+        await kvYaz('ben', k);
+        return k;
+      } catch (e) {
+        const b = await kvAl('ben');
+        if (b?.id === session.user.id && agHatasi(e)) return b;
+        throw e;
+      }
+    },
+    giris: (eposta, password) => al(sb.auth.signInWithPassword({ email: eposta, password })),
+    async kayit(ad, eposta, password) {
+      const d = await al(sb.auth.signUp({ email: eposta, password, options: { data: { ad } } }));
+      return !!d.session;               // false: e-posta onayı bekleniyor
+    },
+    async cikis() {
+      await sb.auth.signOut({ scope: 'local' });
+      for (const k of await kvAnahtarlar()) if (!k.startsWith('kuyruk:')) await kvSil(k);
+    },
+    async cek(sonra) {
+      const [pdfler, kapilar] = await Promise.all([
+        hepsi(() => sb.from('pdfler').select('*').order('id')),
+        hepsi(() => { let q = sb.from('kapilar').select('*'); if (sonra) q = q.gt('guncellendi', sonra); return q.order('id'); }),
+      ]);
+      return { pdfler, kapilar };
+    },
+    isaretGonder: k => al(sb.rpc('isaretle', {
+      p_id: k.id, p_kapi: k.kapi_id, p_durum: k.durum, p_firma: k.firma, p_not: k.notu, p_zaman: k.zaman })),
+    async pdfYukle(pdf, dosya, liste) {
+      const yol = pdf.id + '.pdf';
+      await al(sb.storage.from('pdfler').upload(yol, dosya, { contentType: 'application/pdf' }));
+      try {
+        await al(sb.from('pdfler').insert({ ...pdf, yol }));
+        if (liste.length) await al(sb.rpc('kapi_ekle', { p_bina: pdf.bina, p_liste: liste }));
+      } catch (e) {
+        await sb.rpc('pdf_sil', { p_pdf: pdf.id });
+        await sb.storage.from('pdfler').remove([yol]);
+        throw e;
+      }
+    },
+    pdfIndir: pdf => al(sb.storage.from('pdfler').download(pdf.yol)),
+    async pdfSil(pdf) {
+      await al(sb.rpc('pdf_sil', { p_pdf: pdf.id }));
+      await al(sb.storage.from('pdfler').remove([pdf.yol]));
+    },
+    kapiEkle: (bina, kapi) => al(sb.rpc('kapi_ekle', { p_bina: bina, p_liste: [kapi] })),
+    kapiSil: id => al(sb.from('kapilar').delete().eq('id', id)),
+    gecmis: id => al(sb.from('isaretler').select('*').eq('kapi_id', id).order('zaman', { ascending: false }).limit(20)),
+    kullanicilar: () => al(sb.from('kullanicilar').select('*').order('kayit_zamani')),
+    rolVer: (id, rol) => al(sb.from('kullanicilar').update({ rol }).eq('id', id)),
+  };
+}
+
+/* ---- deneme modu: her şey bu tarayıcıda ---- */
+function yerelDepo() {
+  const oku = async k => (await kvAl('yerel:' + k)) ?? [];
+  const yaz = (k, v) => kvYaz('yerel:' + k, v);
+  const ben = { id: 'yerel', ad: 'Deneme', rol: 'yonetici' };
+  async function kapiEkle(bina, gelen) {
+    const kapilar = await oku('kapilar');
+    for (const x of [].concat(gelen)) {
+      const k = kapilar.find(y => y.bina === bina && y.ad === x.ad);
+      const guncellendi = new Date().toISOString();
+      if (!k) kapilar.push({ id: crypto.randomUUID(), bina, olcu: '', tedarik: '', durum: 'yok', firma: '', notu: '',
+        isaretleyen: '', isaret_zamani: null, ...x, guncellendi });
+      else Object.assign(k, { tip: x.tip, olcu: x.olcu || k.olcu, tedarik: x.tedarik || k.tedarik,
+        yerler: [...k.yerler, ...x.yerler],
+        durum: !k.isaret_zamani && x.durum && x.durum !== 'yok' ? x.durum : k.durum, guncellendi });
+    }
+    await yaz('kapilar', kapilar);
+  }
+  return {
+    ortak: false,
+    oturum: async () => ben,
+    cek: async () => ({ pdfler: await oku('pdfler'), kapilar: await oku('kapilar') }),
+    async isaretGonder(k) {
+      const kapilar = await oku('kapilar'), g = await oku('gecmis');
+      const kapi = kapilar.find(x => x.id === k.kapi_id);
+      if (!kapi || g.some(x => x.id === k.id)) return;
+      g.unshift({ ...k, kullanici_ad: ben.ad });
+      Object.assign(kapi, { durum: k.durum, firma: k.firma, notu: k.notu, isaretleyen: ben.ad,
+        isaret_zamani: k.zaman, guncellendi: new Date().toISOString() });
+      await yaz('kapilar', kapilar); await yaz('gecmis', g);
+    },
+    async pdfYukle(pdf, dosya, liste) {
+      await kvYaz('pdf:' + pdf.id, dosya);
+      await yaz('pdfler', [...await oku('pdfler'), { ...pdf, yol: pdf.id + '.pdf', yukleme_zamani: new Date().toISOString() }]);
+      await kapiEkle(pdf.bina, liste);
+    },
+    pdfIndir: () => { throw new Error('PDF bu tarayıcıda bulunamadı'); },
+    async pdfSil(pdf) {
+      await yaz('pdfler', (await oku('pdfler')).filter(p => p.id !== pdf.id));
+      const kapilar = await oku('kapilar');
+      for (const k of kapilar) k.yerler = k.yerler.filter(y => y.pdf !== pdf.id);
+      await yaz('kapilar', kapilar.filter(k => k.bina !== pdf.bina || k.yerler.length || k.isaret_zamani));
+      await kvSil('pdf:' + pdf.id);
+    },
+    kapiEkle,
+    kapiSil: async id => yaz('kapilar', (await oku('kapilar')).filter(k => k.id !== id)),
+    gecmis: async id => (await oku('gecmis')).filter(k => k.kapi_id === id).slice(0, 20),
+  };
+}
+
+export const depo = SUPABASE_URL ? supabaseDepo() : yerelDepo();
