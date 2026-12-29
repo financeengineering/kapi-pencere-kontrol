@@ -167,7 +167,7 @@ create policy oku on public.isaretler for select to authenticated using ((select
 
 revoke execute on function public.rolum(), public.yeni_kullanici(),
   public.isaretle(uuid,uuid,text,text,text,timestamptz),
-  public.kapi_ekle(text,jsonb), public.pdf_sil(uuid) from public, anon;
+  public.kapi_ekle(text,jsonb), public.pdf_sil(uuid) from public, anon, authenticated;
 grant execute on function public.rolum(),
   public.isaretle(uuid,uuid,text,text,text,timestamptz),
   public.kapi_ekle(text,jsonb), public.pdf_sil(uuid) to authenticated;
