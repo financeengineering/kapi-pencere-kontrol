@@ -27,7 +27,9 @@ create table if not exists public.kapilar (
   tedarik text not null default '' check (tedarik in ('','S','E')),
   yerler jsonb not null default '[]',
   durum text not null default 'yok' check (durum in ('takili','degil','yok')),
-  firma text not null default '' check (firma in ('','Embay','ESTA')),
+  firma text not null default '' check (length(firma) <= 80),      -- montajı yapanın firması
+  montajci text not null default '' check (length(montajci) <= 80), -- montajı yapan kişi
+  montaj_tarihi date,
   notu text not null default '',
   isaretleyen text not null default '',
   isaret_zamani timestamptz,
@@ -41,6 +43,8 @@ create table if not exists public.isaretler (
   kapi_id uuid not null references public.kapilar(id) on delete cascade,
   durum text not null,
   firma text not null,
+  montajci text not null default '',
+  montaj_tarihi date,
   notu text not null,
   kullanici_id uuid,
   kullanici_ad text not null,
@@ -74,25 +78,37 @@ create trigger yeni_kullanici after insert on auth.users
 -- Sahadan gelen işaret. Aynı kayıt iki kez gelirse bir kez yazılır;
 -- çevrimdışı bekleyip geç gelen eski işaret, daha yeni işaretin üstüne yazmaz.
 create or replace function public.isaretle(
-  p_id uuid, p_kapi uuid, p_durum text, p_firma text, p_not text, p_zaman timestamptz
+  p_id uuid, p_kapi uuid, p_durum text, p_montajci text, p_montaj_tarihi date, p_firma text, p_not text, p_zaman timestamptz
 ) returns void
 language plpgsql security definer set search_path = '' as $$
 declare
   v_ad text;
   v_zaman timestamptz := least(p_zaman, now());
+  v_firma text := trim(coalesce(p_firma, ''));
+  v_montajci text := trim(coalesce(p_montajci, ''));
 begin
   if public.rolum() not in ('saha','yonetici') then
     raise exception 'Yetkiniz yok' using errcode = '42501';
   end if;
+  if p_durum = 'takili' then
+    if v_montajci = '' or v_firma = '' or p_montaj_tarihi is null then
+      raise exception 'Takılı için ad, montaj tarihi ve firma gerekli' using errcode = '22023';
+    end if;
+    if p_montaj_tarihi > (now() at time zone 'utc')::date + 1 then
+      raise exception 'Montaj tarihi ileri bir gün olamaz' using errcode = '22023';
+    end if;
+  else
+    v_montajci := ''; v_firma := ''; p_montaj_tarihi := null;
+  end if;
   perform 1 from public.kapilar where id = p_kapi for update;
   if not found then return; end if;
   select ad into v_ad from public.kullanicilar where id = auth.uid();
-  insert into public.isaretler (id, kapi_id, durum, firma, notu, kullanici_id, kullanici_ad, zaman)
-  values (p_id, p_kapi, p_durum, p_firma, left(p_not, 1000), auth.uid(), v_ad, v_zaman)
+  insert into public.isaretler (id, kapi_id, durum, firma, montajci, montaj_tarihi, notu, kullanici_id, kullanici_ad, zaman)
+  values (p_id, p_kapi, p_durum, v_firma, v_montajci, p_montaj_tarihi, left(p_not, 1000), auth.uid(), v_ad, v_zaman)
   on conflict (id) do nothing;
   if not found then return; end if;
   update public.kapilar
-     set durum = p_durum, firma = p_firma, notu = left(p_not, 1000),
+     set durum = p_durum, firma = v_firma, montajci = v_montajci, montaj_tarihi = p_montaj_tarihi, notu = left(p_not, 1000),
          isaretleyen = v_ad, isaret_zamani = v_zaman, guncellendi = clock_timestamp()
    where id = p_kapi and (isaret_zamani is null or isaret_zamani <= v_zaman);
 end $$;
@@ -166,10 +182,10 @@ drop policy if exists oku on public.isaretler;
 create policy oku on public.isaretler for select to authenticated using ((select public.rolum()) in ('saha','yonetici'));
 
 revoke execute on function public.rolum(), public.yeni_kullanici(),
-  public.isaretle(uuid,uuid,text,text,text,timestamptz),
+  public.isaretle(uuid,uuid,text,text,date,text,text,timestamptz),
   public.kapi_ekle(text,jsonb), public.pdf_sil(uuid) from public, anon, authenticated;
 grant execute on function public.rolum(),
-  public.isaretle(uuid,uuid,text,text,text,timestamptz),
+  public.isaretle(uuid,uuid,text,text,date,text,text,timestamptz),
   public.kapi_ekle(text,jsonb), public.pdf_sil(uuid) to authenticated;
 
 -- PDF dosyaları: herkese kapalı, yalnızca onaylı kullanıcılar okur.

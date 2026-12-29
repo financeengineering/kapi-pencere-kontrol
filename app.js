@@ -8,6 +8,11 @@ const TIP = { kapi: 'Kapı', buyuk: 'Büyük kapı', pencere: 'Pencere' };
 const TEDARIK = { S: 'Severstal', E: 'Esta' };
 const sirala = (a, b) => a.localeCompare(b, 'tr', { numeric: true });
 const tarih = z => z ? new Date(z).toLocaleString('tr-TR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
+const gun = d => d ? d.split('-').reverse().join('.') : '';      // 2026-12-29 -> 29.12.2026
+const bugun = () => { const n = new Date(); return [n.getFullYear(), String(n.getMonth() + 1).padStart(2, '0'), String(n.getDate()).padStart(2, '0')].join('-'); };
+// Önerilecek firmalar: bilinen ikisi ve daha önce girilenler; büyük/küçük harf farkı ayrı firma sayılmaz.
+const anahtar = f => f.trim().toLocaleUpperCase('tr');
+function firmalar() { const m = new Map([['EMBAY', 'Embay'], ['ESTA', 'ESTA']]); for (const k of kapilar.values()) { const f = hal(k).firma; if (f && !m.has(anahtar(f))) m.set(anahtar(f), f.trim()); } return m; }
 const tercih = { al: k => { try { return localStorage.getItem(k) } catch { return null } }, yaz: (k, v) => { try { localStorage.setItem(k, v) } catch {} } };
 
 let ben = null, pdfler = [], kapilar = new Map(), kuyruk = [], sonHata = '', cekildi = '';
@@ -16,7 +21,7 @@ let ben = null, pdfler = [], kapilar = new Map(), kuyruk = [], sonHata = '', cek
 // Henüz gönderilmemiş işaretler sunucudaki kaydın üstünde gösterilir.
 function hal(k) {
   const b = kuyruk.filter(q => q.kapi_id === k.id).at(-1);
-  return b ? { ...k, durum: b.durum, firma: b.firma, notu: b.notu, isaretleyen: ben.ad, isaret_zamani: b.zaman, bekler: true } : k;
+  return b ? { ...k, durum: b.durum, firma: b.firma, montajci: b.montajci, montaj_tarihi: b.montaj_tarihi, notu: b.notu, isaretleyen: ben.ad, isaret_zamani: b.zaman, bekler: true } : k;
 }
 const binaKapilari = bina => [...kapilar.values()].filter(k => k.bina === bina).map(hal).sort((a, b) => sirala(a.ad, b.ad));
 const binalar = () => [...new Set([...pdfler.map(p => p.bina), ...[...kapilar.values()].map(k => k.bina)])].sort(sirala);
@@ -44,7 +49,7 @@ async function esitleBir() {
       catch (e) { if (agHatasi(e)) throw e; sonHata = 'Bazı işaretler gönderilemedi: ' + e.message; continue; }
       // Sunucudaki kayıt hemen güncellensin ki kuyruktan çıkınca eski durum görünmesin.
       const k = kapilar.get(q.kapi_id);
-      if (k && (!k.isaret_zamani || k.isaret_zamani <= q.zaman)) Object.assign(k, { durum: q.durum, firma: q.firma, notu: q.notu, isaretleyen: ben.ad, isaret_zamani: q.zaman });
+      if (k && (!k.isaret_zamani || k.isaret_zamani <= q.zaman)) Object.assign(k, { durum: q.durum, firma: q.firma, montajci: q.montajci, montaj_tarihi: q.montaj_tarihi, notu: q.notu, isaretleyen: ben.ad, isaret_zamani: q.zaman });
       await kvSil('kuyruk:' + q.id);
       kuyruk = kuyruk.filter(x => x.id !== q.id);
     }
@@ -339,7 +344,7 @@ function listeCiz() {
   const a = $('ara').value.trim().toLocaleLowerCase('tr'), d = $('sDurum').value, t = $('sTip').value;
   const l = binaKapilari(G.bina).filter(k => (!d || k.durum === d) && (!t || k.tip === t) && k.ad.toLocaleLowerCase('tr').includes(a));
   $('siralar').innerHTML = l.map(k => `<button type="button" class="sira" data-id="${esc(k.id)}"><em class="${esc(k.durum)}" aria-label="${DURUM[k.durum][1]}">${DURUM[k.durum][0]}</em>
-   <span><b>${esc(k.ad)}</b> <span class="kucuk">${TIP[k.tip]} · ${esc(k.olcu)}</span>${k.notu ? `<br><span class="kucuk">${esc(k.notu)}</span>` : ''}</span><span class="kucuk">${esc(k.bekler ? 'bekliyor' : k.firma)}</span></button>`).join('') || '<p class="bos">Eşleşen kapı yok.</p>';
+   <span><b>${esc(k.ad)}</b> <span class="kucuk">${TIP[k.tip]} · ${esc(k.olcu)}</span>${k.montajci ? `<br><span class="kucuk">${esc(k.montajci)} · ${gun(k.montaj_tarihi)}</span>` : ''}${k.notu ? `<br><span class="kucuk">${esc(k.notu)}</span>` : ''}</span><span class="kucuk">${esc(k.bekler ? 'bekliyor' : k.firma)}</span></button>`).join('') || '<p class="bos">Eşleşen kapı yok.</p>';
 }
 
 /* ---------- işaretleme ---------- */
@@ -348,27 +353,37 @@ function kapiPenceresi(id) {
   const yerler = k.yerler.map(y => { const p = pdfler.find(p => p.id === y.pdf), s = p?.sayfalar.find(s => s.no === y.sayfa); return s && { v: y.pdf + ':' + y.sayfa, ad: sayfaAdi(p, s) }; }).filter(Boolean);
   const p = ac(`<form id="kf"><h2>${esc(k.ad)}</h2><p class="kucuk" style="margin:2px 0">${[TIP[k.tip], k.olcu && k.olcu + ' mm', k.tedarik && 'Tedarik: ' + TEDARIK[k.tedarik]].filter(Boolean).map(esc).join(' · ')}</p>
   <fieldset class="uclu buyukce" aria-label="Durum">${Object.entries(DURUM).map(([v, [i, a]]) => `<label><input type="radio" name="durum" value="${v}" ${k.durum === v ? 'checked' : ''}><span><b>${i}</b>${a}</span></label>`).join('')}</fieldset>
-  <div id="kFirma"><label id="fl">Montajı yapan</label><fieldset class="uclu" aria-labelledby="fl">${['Embay', 'ESTA', ''].map(v => `<label><input type="radio" name="firma" value="${v}"><span>${v || 'Bilinmiyor'}</span></label>`).join('')}</fieldset></div>
+  <div id="kMontaj"><label for="kKisi">Montajı yapan, ad soyad</label><input id="kKisi" maxlength="80" autocomplete="name">
+  <label for="kTarih">Montaj tarihi</label><input id="kTarih" type="date" max="${bugun()}">
+  <label for="kFirma">Çalıştığı firma</label><input id="kFirma" maxlength="80" list="firmalar" autocomplete="organization"><datalist id="firmalar">${[...firmalar().values()].map(f => `<option value="${esc(f)}">`).join('')}</datalist></div>
   <label for="kNot">Not</label><textarea id="kNot" rows="2" maxlength="1000">${esc(k.notu)}</textarea>
   <p class="kucuk">${k.isaret_zamani ? `Son işaret: ${esc(k.isaretleyen)}, ${tarih(k.isaret_zamani)}${k.bekler ? ' (gönderilmeyi bekliyor)' : ''}` : 'Uygulamada henüz işaretlenmedi. Görünen durum PDF\'ten geliyor.'}</p>
   <div class="alt"><button type="button" class="dugme" data-kapat>Kapat</button><button class="dugme ana">Kaydet</button></div>
   <details id="kGecmis"><summary class="kucuk" style="padding:12px 0">Geçmiş ve yerler</summary><div id="kGec" class="kucuk"></div>
   <div class="satir">${yerler.map((y, i) => `<button type="button" class="dugme" data-yer="${i}">${esc(y.ad)}</button>`).join('')}${yonetici() ? '<button type="button" class="dugme tehlike" id="kSil">Kapıyı sil</button>' : ''}</div></details></form>`);
-  const f = $('kf').elements, firma = k.isaret_zamani ? k.firma : k.firma || tercih.al('firma') || '';
-  for (const r of f.firma) r.checked = r.value === firma;
-  const goster = () => $('kFirma').hidden = f.durum.value !== 'takili';
+  const f = $('kf').elements;
+  // Ad ve firma bir kez yazılır, sonraki kapılarda hazır gelir. Tarih boşsa bugün.
+  $('kKisi').value = k.montajci || tercih.al('montajci') || (depo.ortak ? ben.ad : '');
+  $('kTarih').value = k.montaj_tarihi || bugun();
+  $('kFirma').value = k.firma || tercih.al('firma') || '';
+  const goster = () => { const t = f.durum.value === 'takili'; $('kMontaj').hidden = !t; for (const i of ['kKisi', 'kTarih', 'kFirma']) $(i).required = t; };
   $('kf').addEventListener('change', goster); goster();
   p.addEventListener('close', () => { if (G) { G.sec = null; if (G.gorunum === 'plan' && $('etiketler')) etiketCiz(); } }, { once: true });
   $('kf').onsubmit = async e => {
     e.preventDefault();
-    const durum = f.durum.value, q = { id: crypto.randomUUID(), uid: ben.id, kapi_id: id, durum, firma: durum === 'takili' ? f.firma.value : '', notu: $('kNot').value.trim(), zaman: new Date().toISOString() };
-    if (q.firma) tercih.yaz('firma', q.firma);
+    const durum = f.durum.value, q = { id: crypto.randomUUID(), uid: ben.id, kapi_id: id, durum, firma: '', montajci: '', montaj_tarihi: null, notu: $('kNot').value.trim(), zaman: new Date().toISOString() };
+    if (durum === 'takili') {
+      const yazilan = $('kFirma').value.trim();
+      q.montajci = $('kKisi').value.trim(); q.montaj_tarihi = $('kTarih').value; q.firma = firmalar().get(anahtar(yazilan)) ?? yazilan;
+      if (!q.montajci || !q.firma) return bildir('Ad soyad ve firma boş olamaz.');
+      tercih.yaz('firma', q.firma); tercih.yaz('montajci', q.montajci);
+    }
     try { await kvYaz('kuyruk:' + q.id, q); } catch (h) { return bildir('Kaydedilemedi: ' + h.message); }
     kuyruk.push(q); kapat(); bildir(`${k.ad}: ${DURUM[durum][1]}`); durumYaz(); tazele(); esitle();
   };
   $('kGecmis').ontoggle = async () => {
     const h = $('kGec'); if (!$('kGecmis').open || h.dataset.ok) return; h.dataset.ok = 1; h.textContent = 'Yükleniyor…';
-    try { const l = await depo.gecmis(id); h.innerHTML = l.map(g => `<p>${tarih(g.zaman)} · ${esc(g.kullanici_ad)} · ${esc(DURUM[g.durum]?.[1])}${g.firma ? ' · ' + esc(g.firma) : ''}${g.notu ? ' · ' + esc(g.notu) : ''}</p>`).join('') || '<p>Kayıt yok.</p>'; }
+    try { const l = await depo.gecmis(id); h.innerHTML = l.map(g => `<p>${tarih(g.zaman)} · ${esc(g.kullanici_ad)} · ${esc(DURUM[g.durum]?.[1])}${g.montajci ? ` · Montaj: ${esc(g.montajci)}, ${esc(g.firma)}, ${gun(g.montaj_tarihi)}` : ''}${g.notu ? ' · ' + esc(g.notu) : ''}</p>`).join('') || '<p>Kayıt yok.</p>'; }
     catch { h.textContent = 'Geçmiş için bağlantı gerekli.'; }
   };
   $('kf').addEventListener('click', e => {
@@ -442,21 +457,21 @@ async function kullanicilarEkrani() {
 async function excel(bina) {
   try {
     if (!window.writeXlsxFile) await new Promise((ok, h) => { const s = document.createElement('script'); s.src = 'vendor/write-excel-file.min.js'; s.onload = ok; s.onerror = () => h(new Error('Excel bileşeni açılamadı')); document.head.append(s); });
-    const b = l => l.map(value => ({ value, fontWeight: 'bold' })), bl = bina ? [bina] : binalar();
-    const ozet = [b(['Bina', 'Tip', 'Toplam', 'Takılı', 'Embay', 'ESTA', 'Firma belirsiz', 'Takılı değil', 'Bilgi yok'])];
-    const liste = [b(['Bina', 'Numara', 'Tip', 'Ölçü, mm', 'Tedarik', 'Durum', 'Montajı yapan', 'Not', 'İşaretleyen', 'İşaret zamanı'])];
+    const b = l => l.map(value => ({ value, fontWeight: 'bold' })), bl = bina ? [bina] : binalar(), fr = [...firmalar()];
+    const ozet = [b(['Bina', 'Tip', 'Toplam', 'Takılı', ...fr.map(x => x[1]), 'Firma belirsiz', 'Takılı değil', 'Bilgi yok'])];
+    const liste = [b(['Bina', 'Numara', 'Tip', 'Ölçü, mm', 'Tedarik', 'Durum', 'Montajı yapan', 'Firma', 'Montaj tarihi', 'Not', 'İşaretleyen', 'İşaret zamanı'])];
     for (const x of bl) {
       const k = binaKapilari(x);
       for (const t in TIP) {
         const l = k.filter(y => y.tip === t); if (!l.length) continue;
-        const m = l.filter(y => y.durum === 'takili'), f = a => m.filter(y => y.firma === a).length;
-        ozet.push([x, TIP[t], l.length, m.length, f('Embay'), f('ESTA'), f(''), say(l, 'degil'), say(l, 'yok')].map(value => ({ value })));
+        const m = l.filter(y => y.durum === 'takili'), f = a => m.filter(y => anahtar(y.firma) === a).length;
+        ozet.push([x, TIP[t], l.length, m.length, ...fr.map(x => f(x[0])), f(''), say(l, 'degil'), say(l, 'yok')].map(value => ({ value })));
       }
-      for (const y of k) liste.push([x, y.ad, TIP[y.tip], y.olcu, TEDARIK[y.tedarik] ?? '', DURUM[y.durum][1], y.firma, y.notu, y.isaretleyen, tarih(y.isaret_zamani)].map(value => ({ value: value || null })));
+      for (const y of k) liste.push([x, y.ad, TIP[y.tip], y.olcu, TEDARIK[y.tedarik] ?? '', DURUM[y.durum][1], y.montajci, y.firma, gun(y.montaj_tarihi), y.notu, y.isaretleyen, tarih(y.isaret_zamani)].map(value => ({ value: value || null })));
     }
     const blob = await window.writeXlsxFile([
-      { sheet: 'Özet', data: ozet, columns: [8, 12, 9, 9, 9, 9, 14, 13, 11].map(width => ({ width })), stickyRowsCount: 1 },
-      { sheet: 'Liste', data: liste, columns: [8, 12, 12, 13, 11, 13, 15, 40, 20, 18].map(width => ({ width })), stickyRowsCount: 1 },
+      { sheet: 'Özet', data: ozet, columns: [8, 12, 9, 9, ...fr.map(() => 14), 14, 13, 11].map(width => ({ width })), stickyRowsCount: 1 },
+      { sheet: 'Liste', data: liste, columns: [8, 12, 12, 13, 11, 13, 22, 18, 14, 40, 20, 18].map(width => ({ width })), stickyRowsCount: 1 },
     ]).toBlob();
     const a = document.createElement('a'), n = new Date(); a.href = URL.createObjectURL(blob);
     a.download = `Kapi_kontrol_${bina ? bina + '_' : ''}${[n.getDate(), n.getMonth() + 1, n.getFullYear()].map(s => String(s).padStart(2, '0')).join('-')}.xlsx`;

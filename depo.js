@@ -73,7 +73,7 @@ function supabaseDepo() {
       return { pdfler, kapilar };
     },
     isaretGonder: k => al(sb.rpc('isaretle', {
-      p_id: k.id, p_kapi: k.kapi_id, p_durum: k.durum, p_firma: k.firma, p_not: k.notu, p_zaman: k.zaman })),
+      p_id: k.id, p_kapi: k.kapi_id, p_durum: k.durum, p_montajci: k.montajci, p_montaj_tarihi: k.montaj_tarihi, p_firma: k.firma, p_not: k.notu, p_zaman: k.zaman })),
     async pdfYukle(pdf, dosya, liste) {
       const yol = pdf.id + '.pdf';
       await al(sb.storage.from('pdfler').upload(yol, dosya, { contentType: 'application/pdf' }));
@@ -109,7 +109,7 @@ function yerelDepo() {
     for (const x of [].concat(gelen)) {
       const k = kapilar.find(y => y.bina === bina && y.ad === x.ad);
       const guncellendi = new Date().toISOString();
-      if (!k) kapilar.push({ id: crypto.randomUUID(), bina, olcu: '', tedarik: '', durum: 'yok', firma: '', notu: '',
+      if (!k) kapilar.push({ id: crypto.randomUUID(), bina, olcu: '', tedarik: '', durum: 'yok', firma: '', montajci: '', montaj_tarihi: null, notu: '',
         isaretleyen: '', isaret_zamani: null, ...x, guncellendi });
       else Object.assign(k, { tip: x.tip, olcu: x.olcu || k.olcu, tedarik: x.tedarik || k.tedarik,
         yerler: [...k.yerler, ...x.yerler],
@@ -126,7 +126,7 @@ function yerelDepo() {
       const kapi = kapilar.find(x => x.id === k.kapi_id);
       if (!kapi || g.some(x => x.id === k.id)) return;
       g.unshift({ ...k, kullanici_ad: ben.ad });
-      Object.assign(kapi, { durum: k.durum, firma: k.firma, notu: k.notu, isaretleyen: ben.ad,
+      Object.assign(kapi, { durum: k.durum, firma: k.firma, montajci: k.montajci, montaj_tarihi: k.montaj_tarihi, notu: k.notu, isaretleyen: ben.ad,
         isaret_zamani: k.zaman, guncellendi: new Date().toISOString() });
       await yaz('kapilar', kapilar); await yaz('gecmis', g);
     },
