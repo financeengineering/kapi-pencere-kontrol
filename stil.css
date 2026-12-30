@@ -1,7 +1,7 @@
 :root{color-scheme:light;--ink:#16181d;--soluk:#5a606b;--cizgi:#d5d8dd;--zemin:#fff;--alan:#f1f2f4;--koyu:#1b1d21;
 --takili:#0b7a3b;--takili-z:#d8f3e2;--degil:#c01919;--degil-z:#fde0de;--yok:#4d535e;--yok-z:#fff;--kapi:#d11f1f;--pencere:#067a5b;--buyuk:#c85a00}
 *{box-sizing:border-box;min-width:0}
-html,body{height:100%}
+html,body{height:100%}body{height:100dvh}
 body{margin:0;display:flex;flex-direction:column;background:var(--zemin);color:var(--ink);font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
 [hidden]{display:none!important}
 header{display:flex;align-items:center;gap:8px;background:var(--koyu);color:#fff;padding:calc(6px + env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) 6px max(12px,env(safe-area-inset-left))}
@@ -35,12 +35,14 @@ label.kutu{display:flex;gap:10px;align-items:center;min-height:44px;font-weight:
 .arac select{flex:1;min-width:0}
 .sekme{display:flex;border:1px solid var(--ink);border-radius:8px;overflow:hidden;flex:none}
 .sekme button{border:0;background:#fff;min-height:44px;padding:0 14px;font-weight:600}.sekme button[aria-pressed=true]{background:var(--ink);color:#fff}
+#govde{flex:1;min-height:0;display:flex}
 #plan{flex:1;position:relative;overflow:hidden;background:var(--alan);touch-action:none;user-select:none;-webkit-user-select:none;cursor:grab}
 #plan.ekle{cursor:crosshair}
 #tuvalKap{position:absolute;left:0;top:0;transform-origin:0 0;background:#fff}
 #tuvalKap canvas{position:absolute;inset:0;width:100%;height:100%}
 .etiket{position:absolute;display:flex;align-items:center;gap:.25em;padding:0 .3em;border:.14em solid var(--r);border-radius:.15em;background:var(--yok-z);color:var(--ink);font-weight:700;line-height:1;white-space:nowrap;overflow:hidden;cursor:pointer}
 .etiket span{flex:1;overflow:hidden;text-align:left;color:var(--r)}
+.etiket i{display:block;font-style:normal;font-size:.82em;line-height:1;margin-top:.12em;color:var(--ink);overflow:hidden;text-overflow:ellipsis}
 .etiket em{font-style:normal;font-size:1.5em;color:var(--yok)}
 .etiket.takili{background:var(--takili-z)}.etiket.takili em{color:var(--takili)}
 .etiket.degil{background:var(--degil-z)}.etiket.degil em{color:var(--degil)}
@@ -54,6 +56,8 @@ label.kutu{display:flex;gap:10px;align-items:center;min-height:44px;font-weight:
 .sira{display:grid;width:100%;grid-template-columns:34px minmax(0,1fr) auto;gap:10px;align-items:center;text-align:left;background:none;border:0;border-bottom:1px solid var(--cizgi);padding:10px 16px;min-height:56px}
 .sira em{font-style:normal;font-size:22px;font-weight:700;text-align:center;color:var(--yok)}.sira em.takili{color:var(--takili)}.sira em.degil{color:var(--degil)}
 /* işaret penceresi */
+.sabit{position:sticky;bottom:0;background:#fff;padding:10px 0;border-top:1px solid var(--cizgi)}
+#kMontaj>input#kFirma{margin-top:4px}
 dialog{border:0;padding:0;width:min(520px,100%);max-width:100%;max-height:92dvh;border-radius:14px;color:inherit}
 dialog::backdrop{background:#0008}
 dialog form,dialog .govde{padding:16px 16px calc(16px + env(safe-area-inset-bottom))}
@@ -71,3 +75,18 @@ dialog h2{font-size:26px;margin:0}
 #bildirim{position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom));transform:translateX(-50%);background:var(--koyu);color:#fff;padding:10px 16px;border-radius:8px;max-width:92vw;opacity:0;pointer-events:none;transition:opacity .15s}
 #bildirim.var{opacity:1}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+/* telefon */
+@media(max-width:560px){
+  #binaSayfa>.arac{flex-wrap:wrap}#binaSayfa>.arac>select{flex:1 0 100%}#binaSayfa>.arac>.sekme{flex:1}.sekme button{flex:1}
+  .suz{flex-wrap:wrap}.suz input{flex:1 0 100%}
+  .uclu.buyukce span{min-height:72px}
+}
+@media(max-height:480px){header{padding-top:env(safe-area-inset-top);padding-bottom:0}.arac{padding-block:4px}#planAlt{flex-direction:row}dialog{max-height:100dvh}}
+/* bilgisayar */
+@media(min-width:1000px){
+  .ic{max-width:1240px}.binalar{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:48px}
+  #binaSayfa .sekme{display:none}#liste{flex:0 0 400px;border-left:1px solid var(--cizgi)}
+  .suz{flex-wrap:wrap}.suz input{flex:1 0 100%}
+  .bina:hover,.sira:hover{background:var(--alan)}
+}
+.suz select{min-width:120px}

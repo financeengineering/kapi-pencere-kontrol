@@ -2,7 +2,7 @@
 
 Sahada telefondan kapı, büyük kapı ve pencere montajını plan üzerinde işaretlemek için web sitesi.
 
-- **Saha:** binayı ve katı seçer, planda kapıya dokunur, *Takılı / Takılı değil / Bilgi yok* seçip kaydeder. *Takılı* için montajı yapanın adı, montaj tarihi ve çalıştığı firma zorunludur; not eklenebilir. Bağlantı yoksa işaret telefonda bekler, bağlantı gelince gönderilir. Bir plan, telefonda bir kez açıldıysa bağlantısız da açılır.
+- **Saha:** binayı ve katı seçer, planda kapıya dokunur, *Takılı / Takılı değil / Bilgi yok* seçip kaydeder. *Takılı* için montajı yapanın adı, montaj tarihi ve çalıştığı firma zorunludur; not eklenebilir. Takılı işaretlenen kapıyı artık yalnızca yönetici değiştirebilir. Bağlantı yoksa işaret telefonda bekler, bağlantı gelince gönderilir. Bir plan, telefonda bir kez açıldıysa bağlantısız da açılır.
 - **Yönetici:** PDF yükler, kullanıcılara yetki verir, planda elle kapı ekler, Excel indirir.
 - Kontrol PDF'lerindeki etiketler (numara, ölçü, S/E, ✓/✕) kendiliğinden okunur. Etiketsiz çizimde kapılar elle eklenir.
 

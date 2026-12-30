@@ -12,7 +12,8 @@ const gun = d => d ? d.split('-').reverse().join('.') : '';      // 2026-12-29 -
 const bugun = () => { const n = new Date(); return [n.getFullYear(), String(n.getMonth() + 1).padStart(2, '0'), String(n.getDate()).padStart(2, '0')].join('-'); };
 // Önerilecek firmalar: bilinen ikisi ve daha önce girilenler; büyük/küçük harf farkı ayrı firma sayılmaz.
 const anahtar = f => f.trim().toLocaleUpperCase('tr');
-function firmalar() { const m = new Map([['EMBAY', 'Embay'], ['ESTA', 'ESTA']]); for (const k of kapilar.values()) { const f = hal(k).firma; if (f && !m.has(anahtar(f))) m.set(anahtar(f), f.trim()); } return m; }
+function firmalar() { const m = new Map([['ESTA', 'Esta'], ['EMBAY', 'Embay']]); for (const k of kapilar.values()) { const f = hal(k).firma; if (f && !m.has(anahtar(f))) m.set(anahtar(f), f.trim()); } return m; }
+const firmaAd = f => f ? firmalar().get(anahtar(f)) ?? f : '';
 const tercih = { al: k => { try { return localStorage.getItem(k) } catch { return null } }, yaz: (k, v) => { try { localStorage.setItem(k, v) } catch {} } };
 
 let ben = null, pdfler = [], kapilar = new Map(), kuyruk = [], sonHata = '', cekildi = '';
@@ -46,7 +47,14 @@ async function esitleBir() {
     await kuyrukOku();
     for (const q of [...kuyruk]) {
       try { await depo.isaretGonder(q); }
-      catch (e) { if (agHatasi(e)) throw e; sonHata = 'Bazı işaretler gönderilemedi: ' + e.message; continue; }
+      catch (e) {
+        if (agHatasi(e)) throw e;
+        if (e.code === 'KPK01') {                    // bu arada takılı olmuş: işaret geçersiz, kuyruktan çıkar
+          await kvSil('kuyruk:' + q.id); kuyruk = kuyruk.filter(x => x.id !== q.id); cekildi = '';
+          bildir(`${kapilar.get(q.kapi_id)?.ad ?? 'Kapı'} zaten takılı, son işaretin kaydedilmedi. Değişiklik için yöneticiye söyle.`, 8000); continue;
+        }
+        sonHata = 'Bazı işaretler gönderilemedi: ' + e.message; continue;
+      }
       // Sunucudaki kayıt hemen güncellensin ki kuyruktan çıkınca eski durum görünmesin.
       const k = kapilar.get(q.kapi_id);
       if (k && (!k.isaret_zamani || k.isaret_zamani <= q.zaman)) Object.assign(k, { durum: q.durum, firma: q.firma, montajci: q.montajci, montaj_tarihi: q.montaj_tarihi, notu: q.notu, isaretleyen: ben.ad, isaret_zamani: q.zaman });
@@ -74,7 +82,7 @@ function durumYaz() {
   d.title = sonHata;
 }
 let bilTimer;
-function bildir(m) { const b = $('bildirim'); b.textContent = m; b.className = 'var'; clearTimeout(bilTimer); bilTimer = setTimeout(() => b.className = '', 3500); }
+function bildir(m, sure = 3500) { const b = $('bildirim'); b.textContent = m; b.className = 'var'; clearTimeout(bilTimer); bilTimer = setTimeout(() => b.className = '', sure); }
 
 /* ---------- pencere ---------- */
 function ac(html) { const p = $('pencere'); p.innerHTML = html; if (!p.open) p.showModal(); return p; }
@@ -141,12 +149,12 @@ function binalarEkrani() {
   const l = binalar(), hepsi = [...kapilar.values()].map(hal);
   $('ana').innerHTML = `<div class="ic"><h2>${hepsi.length ? `${say(hepsi, 'takili')} / ${hepsi.length} takılı` : 'Binalar'}</h2>
   ${yonetici() ? '<p><button class="dugme ana" id="yukle">PDF yükle</button></p>' : ''}
-  ${l.map(b => {
+  <div class="binalar">${l.map(b => {
     const k = binaKapilari(b);
     const tipler = Object.keys(TIP).map(t => [t, k.filter(x => x.tip === t)]).filter(x => x[1].length);
     return `<a class="bina" href="#/b/${encodeURIComponent(b)}"><b>${esc(b)}</b>${cubuk(k)}<span class="adet">${say(k, 'takili')}/${k.length}</span>
     <span class="kucuk">${tipler.map(([t, x]) => `${TIP[t]} ${say(x, 'takili')}/${x.length}`).join(' · ') || 'Kapı eklenmemiş'}${say(k, 'yok') ? ` · ${say(k, 'yok')} bilgi yok` : ''}</span></a>`;
-  }).join('') || `<p class="bos">${yonetici() ? 'Başlamak için kontrol PDF\'lerini yükle.' : 'Henüz PDF yüklenmemiş.'}</p>`}</div>`;
+  }).join('') || `<p class="bos">${yonetici() ? 'Başlamak için kontrol PDF\'lerini yükle.' : 'Henüz PDF yüklenmemiş.'}</p>`}</div></div>`;
   if ($('yukle')) $('yukle').onclick = yuklePenceresi;
 }
 
@@ -200,6 +208,8 @@ async function pdfBlob(pdf) {
 }
 
 /* ---------- bina: plan ve liste ---------- */
+const genis = matchMedia('(min-width:1000px)');
+genis.addEventListener('change', () => { if (G) binaTazele(); });
 let G = null;   // açık binanın görünümü
 function binaEkrani(bina, gorunum) {
   if (G?.bina === bina && $('binaSayfa')) { G.gorunum = gorunum; return binaTazele(); }
@@ -209,9 +219,9 @@ function binaEkrani(bina, gorunum) {
   $('ana').innerHTML = `<div id="binaSayfa"><div class="arac"><select id="sayfaSec" aria-label="Kat veya cephe"></select>
   <div class="sekme"><button type="button" id="sPlan">Plan</button><button type="button" id="sListe">Liste</button></div>
   ${yonetici() ? '<button type="button" class="dugme" id="binaMenu" aria-label="Bina işlemleri">⋯</button>' : ''}</div>
-  <div id="plan"><div id="tuvalKap"><canvas id="tuval"></canvas><div id="etiketler"></div></div><p id="planYazi" hidden></p>
+  <div id="govde"><div id="plan"><div id="tuvalKap"><canvas id="tuval"></canvas><div id="etiketler"></div></div><p id="planYazi" hidden></p>
   <div id="planAlt"><button type="button" id="buyut" aria-label="Yakınlaştır">+</button><button type="button" id="kucult" aria-label="Uzaklaştır">−</button><button type="button" id="sigdir" aria-label="Sığdır">⤢</button></div></div>
-  <div id="liste" hidden></div></div>`;
+  <div id="liste" hidden></div></div></div>`;
   $('sPlan').onclick = () => location.hash = '#/b/' + encodeURIComponent(bina);
   $('sListe').onclick = () => location.hash = '#/b/' + encodeURIComponent(bina) + '/liste';
   $('sayfaSec').onchange = e => { tercih.yaz('sayfa:' + bina, e.target.value); G.odak = null; sayfaAc(e.target.value); };
@@ -221,10 +231,12 @@ function binaEkrani(bina, gorunum) {
 }
 const sayfaAdi = (p, s) => (pdfler.filter(x => x.bina === p.bina).length > 1 ? p.ad.replace(/\.pdf$/i, '') + ' · ' : '') + s.baslik;
 function binaTazele() {
-  const plan = G.gorunum === 'plan';
-  $('plan').hidden = $('sayfaSec').hidden = !plan; $('liste').hidden = plan;
+  // Geniş ekranda plan ve liste yan yana, telefonda sekmeyle.
+  const yanYana = genis.matches, plan = yanYana || G.gorunum === 'plan';
+  $('plan').hidden = $('sayfaSec').hidden = !plan; $('liste').hidden = plan && !yanYana;
   $('sPlan').setAttribute('aria-pressed', plan); $('sListe').setAttribute('aria-pressed', !plan);
-  if (!plan) return listeCiz();
+  if (!$('liste').hidden) listeCiz();
+  if (!plan) return;
   const k = binaKapilari(G.bina), sec = $('sayfaSec');
   const l = pdfler.filter(p => p.bina === G.bina).flatMap(p => p.sayfalar.map(s => {
     const b = k.filter(x => x.yerler.some(y => y.pdf === p.id && y.sayfa === s.no));
@@ -264,7 +276,7 @@ function etiketCiz() {
   const [pid, sn] = G.sayfa.split(':');
   G.kutular = binaKapilari(G.bina).flatMap(k => k.yerler.filter(y => y.pdf === pid && y.sayfa === +sn).map(y => ({ k, y })));
   $('etiketler').innerHTML = G.kutular.map(({ k, y }, i) => `<button type="button" data-i="${i}" class="etiket ${esc(k.tip)} ${esc(k.durum)}${k.bekler ? ' bekler' : ''}${G.sec === k.id || G.odak === k.id ? ' sec' : ''}"
-   aria-label="${esc(`${TIP[k.tip]} ${k.ad}, ${DURUM[k.durum][1]}`)}" style="left:${+y.x}px;top:${+y.y}px;width:${+y.w}px;height:${+y.h}px;font-size:${Math.min(y.h * .4, (y.w - y.h * .75) / (k.ad.length * .62 + .9)).toFixed(2)}px"><span>${esc(k.ad)}</span><em>${DURUM[k.durum][0]}</em><small>${esc(k.tedarik)}</small></button>`).join('');
+   aria-label="${esc(`${TIP[k.tip]} ${k.ad}, ${DURUM[k.durum][1]}${k.firma ? ', ' + firmaAd(k.firma) : ''}`)}" style="left:${+y.x}px;top:${+y.y}px;width:${+y.w}px;height:${+y.h}px;font-size:${Math.min(y.h * .4, (y.w - y.h * .75) / (k.ad.length * .62 + .9)).toFixed(2)}px"><span>${esc(k.ad)}${k.durum === 'takili' && k.firma ? `<i>${esc(firmaAd(k.firma))}</i>` : ''}</span><em>${DURUM[k.durum][0]}</em><small>${esc(k.tedarik)}</small></button>`).join('');
 }
 const uygula = () => { $('tuvalKap').style.transform = `translate(${G.x}px,${G.y}px) scale(${G.z})`; };
 function sinirla() {
@@ -280,7 +292,7 @@ function sigdir() {
 // Dar ekranda sayfanın tamamı okunmaz: kapıların bulunduğu bölgeyle başla.
 function ilkGorunum() {
   const p = $('plan'), W = p.clientWidth, H = p.clientHeight, k = (G.kutular ?? []).map(b => b.y);
-  if (W > 700 || !k.length) return sigdir();
+  if (W > 700 && H > 500 || !k.length) return sigdir();
   const x0 = Math.min(...k.map(y => y.x)) - 20, y0 = Math.min(...k.map(y => y.y)) - 30, x1 = Math.max(...k.map(y => y.x + y.w)) + 20, y1 = Math.max(...k.map(y => y.y + y.h)) + 30;
   G.z = Math.min(1.6, Math.max(Math.min(W / (x1 - x0), H / (y1 - y0)), Math.min(W / G.w, H / G.h)));
   G.x = W / 2 - (x0 + x1) / 2 * G.z; G.y = H / 2 - (y0 + y1) / 2 * G.z; uygula();
@@ -314,13 +326,18 @@ function planDokun() {
   });
   const birak = e => {
     if (!par.has(e.pointerId)) return;
-    const s = yer(e); par.delete(e.pointerId);
+    par.delete(e.pointerId);
     if (par.size) { bas = olc(); bas.ilk = { ...bas }; return; }
-    if (e.type === 'pointerup' && !oynadi) dokundu(s);
   };
   p.addEventListener('pointerup', birak); p.addEventListener('pointercancel', birak);
   p.addEventListener('wheel', e => { e.preventDefault(); const s = yer(e); yakinlas(Math.exp(-e.deltaY * .002), s.x, s.y); }, { passive: false });
-  $('etiketler').addEventListener('click', e => { const b = e.target.closest('[data-i]'); if (b && e.detail === 0) kapiPenceresi(G.kutular[b.dataset.i].k.id); });
+  // Pencere 'click' ile açılır. 'pointerup' ile açılırsa telefonun ardından gönderdiği click yeni pencereye düşüp onu kapatır.
+  p.addEventListener('click', e => {
+    if (e.target.closest('#planAlt')) return;
+    const b = e.target.closest('[data-i]');
+    if (e.detail === 0) { if (b) kapiPenceresi(G.kutular[b.dataset.i].k.id); }      // klavye
+    else if (!oynadi) dokundu(yer(e));
+  });
 }
 // Uzaktan bakarken etiketler parmaktan küçüktür: dokunulan yere en yakın kapı seçilir.
 function dokundu(s) {
@@ -333,47 +350,65 @@ function dokundu(s) {
   }
   if (en) kapiPenceresi(en.k.id);
 }
+// Listeden seçilen kapıyı yandaki planda gösterir; açık sayfada yoksa ilk bulunduğu sayfayı açar.
+function planaGit(k) {
+  const v = k.yerler.map(y => y.pdf + ':' + y.sayfa);
+  if (v.includes(G.sayfa)) return odakla(k.id);
+  if (v[0] && pdfler.some(p => p.id === k.yerler[0].pdf)) { G.odak = k.id; sayfaAc(v[0]); }
+}
 function listeCiz() {
   const e = $('liste');
   if (!e.firstChild) {
-    e.innerHTML = `<div class="arac"><input id="ara" type="search" placeholder="Numara ara" aria-label="Numara ara"><select id="sDurum" aria-label="Duruma göre süz"><option value="">Hepsi</option>${Object.entries(DURUM).map(([k, v]) => `<option value="${k}">${v[1]}</option>`).join('')}</select>
+    e.innerHTML = `<div class="arac suz"><input id="ara" type="search" placeholder="Numara ara" aria-label="Numara ara"><select id="sDurum" aria-label="Duruma göre süz"><option value="">Hepsi</option>${Object.entries(DURUM).map(([k, v]) => `<option value="${k}">${v[1]}</option>`).join('')}</select>
     <select id="sTip" aria-label="Tipe göre süz"><option value="">Her tip</option>${Object.entries(TIP).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></div><div id="siralar"></div>`;
     $('ara').oninput = $('sDurum').onchange = $('sTip').onchange = listeCiz;
-    $('siralar').onclick = o => { const b = o.target.closest('[data-id]'); if (b) kapiPenceresi(b.dataset.id); };
+    $('siralar').onclick = o => { const b = o.target.closest('[data-id]'); if (!b) return;
+      if (genis.matches) planaGit(kapilar.get(b.dataset.id));
+      kapiPenceresi(b.dataset.id);
+    };
   }
   const a = $('ara').value.trim().toLocaleLowerCase('tr'), d = $('sDurum').value, t = $('sTip').value;
   const l = binaKapilari(G.bina).filter(k => (!d || k.durum === d) && (!t || k.tip === t) && k.ad.toLocaleLowerCase('tr').includes(a));
   $('siralar').innerHTML = l.map(k => `<button type="button" class="sira" data-id="${esc(k.id)}"><em class="${esc(k.durum)}" aria-label="${DURUM[k.durum][1]}">${DURUM[k.durum][0]}</em>
-   <span><b>${esc(k.ad)}</b> <span class="kucuk">${TIP[k.tip]} · ${esc(k.olcu)}</span>${k.montajci ? `<br><span class="kucuk">${esc(k.montajci)} · ${gun(k.montaj_tarihi)}</span>` : ''}${k.notu ? `<br><span class="kucuk">${esc(k.notu)}</span>` : ''}</span><span class="kucuk">${esc(k.bekler ? 'bekliyor' : k.firma)}</span></button>`).join('') || '<p class="bos">Eşleşen kapı yok.</p>';
+   <span><b>${esc(k.ad)}</b> <span class="kucuk">${TIP[k.tip]} · ${esc(k.olcu)}</span>${k.montajci ? `<br><span class="kucuk">${esc(k.montajci)} · ${gun(k.montaj_tarihi)}</span>` : ''}${k.notu ? `<br><span class="kucuk">${esc(k.notu)}</span>` : ''}</span><span class="kucuk">${esc(k.bekler ? 'bekliyor' : firmaAd(k.firma))}</span></button>`).join('') || '<p class="bos">Eşleşen kapı yok.</p>';
 }
 
 /* ---------- işaretleme ---------- */
 function kapiPenceresi(id) {
-  const k = hal(kapilar.get(id)); G.sec = id; G.odak = null; if (G.gorunum === 'plan') etiketCiz();
+  const k = hal(kapilar.get(id)); G.sec = id; G.odak = null; if (!$('plan').hidden) etiketCiz();
+  const kilitli = k.durum === 'takili' && !yonetici();        // sunucu da aynı kuralı uygular
   const yerler = k.yerler.map(y => { const p = pdfler.find(p => p.id === y.pdf), s = p?.sayfalar.find(s => s.no === y.sayfa); return s && { v: y.pdf + ':' + y.sayfa, ad: sayfaAdi(p, s) }; }).filter(Boolean);
   const p = ac(`<form id="kf"><h2>${esc(k.ad)}</h2><p class="kucuk" style="margin:2px 0">${[TIP[k.tip], k.olcu && k.olcu + ' mm', k.tedarik && 'Tedarik: ' + TEDARIK[k.tedarik]].filter(Boolean).map(esc).join(' · ')}</p>
   <fieldset class="uclu buyukce" aria-label="Durum">${Object.entries(DURUM).map(([v, [i, a]]) => `<label><input type="radio" name="durum" value="${v}" ${k.durum === v ? 'checked' : ''}><span><b>${i}</b>${a}</span></label>`).join('')}</fieldset>
   <div id="kMontaj"><label for="kKisi">Montajı yapan, ad soyad</label><input id="kKisi" maxlength="80" autocomplete="name">
   <label for="kTarih">Montaj tarihi</label><input id="kTarih" type="date" max="${bugun()}">
-  <label for="kFirma">Çalıştığı firma</label><input id="kFirma" maxlength="80" list="firmalar" autocomplete="organization"><datalist id="firmalar">${[...firmalar().values()].map(f => `<option value="${esc(f)}">`).join('')}</datalist></div>
+  <label id="fl">Çalıştığı firma</label><fieldset class="uclu" aria-labelledby="fl">${[['Esta', 'Esta'], ['Embay', 'Embay'], ['', 'Başka']].map(([v, a]) => `<label><input type="radio" name="firmaSec" value="${v}"><span>${a}</span></label>`).join('')}</fieldset>
+  <input id="kFirma" maxlength="80" placeholder="Firma adı" aria-label="Firma adı" list="firmalar" autocomplete="organization"><datalist id="firmalar">${[...firmalar().values()].slice(2).map(f => `<option value="${esc(f)}">`).join('')}</datalist></div>
   <label for="kNot">Not</label><textarea id="kNot" rows="2" maxlength="1000">${esc(k.notu)}</textarea>
   <p class="kucuk">${k.isaret_zamani ? `Son işaret: ${esc(k.isaretleyen)}, ${tarih(k.isaret_zamani)}${k.bekler ? ' (gönderilmeyi bekliyor)' : ''}` : 'Uygulamada henüz işaretlenmedi. Görünen durum PDF\'ten geliyor.'}</p>
-  <div class="alt"><button type="button" class="dugme" data-kapat>Kapat</button><button class="dugme ana">Kaydet</button></div>
+  ${kilitli ? '<p><b>Takılı kapıyı yalnızca yönetici değiştirebilir.</b></p>' : '<p id="kUyari" class="kucuk" hidden>Takılı olarak kaydettikten sonra yalnızca yönetici değiştirebilir.</p>'}
+  <div class="alt sabit"><button type="button" class="dugme" data-kapat>Kapat</button>${kilitli ? '' : '<button class="dugme ana">Kaydet</button>'}</div>
   <details id="kGecmis"><summary class="kucuk" style="padding:12px 0">Geçmiş ve yerler</summary><div id="kGec" class="kucuk"></div>
   <div class="satir">${yerler.map((y, i) => `<button type="button" class="dugme" data-yer="${i}">${esc(y.ad)}</button>`).join('')}${yonetici() ? '<button type="button" class="dugme tehlike" id="kSil">Kapıyı sil</button>' : ''}</div></details></form>`);
   const f = $('kf').elements;
   // Ad ve firma bir kez yazılır, sonraki kapılarda hazır gelir. Tarih boşsa bugün.
   $('kKisi').value = k.montajci || tercih.al('montajci') || (depo.ortak ? ben.ad : '');
   $('kTarih').value = k.montaj_tarihi || bugun();
-  $('kFirma').value = k.firma || tercih.al('firma') || '';
-  const goster = () => { const t = f.durum.value === 'takili'; $('kMontaj').hidden = !t; for (const i of ['kKisi', 'kTarih', 'kFirma']) $(i).required = t; };
-  $('kf').addEventListener('change', goster); goster();
-  p.addEventListener('close', () => { if (G) { G.sec = null; if (G.gorunum === 'plan' && $('etiketler')) etiketCiz(); } }, { once: true });
+  const firmaKoy = v => { for (const r of f.firmaSec) r.checked = !!v && (r.value === v || (!r.value && v !== 'Esta' && v !== 'Embay')); $('kFirma').value = v; };
+  firmaKoy(firmaAd(k.firma || (kilitli ? '' : tercih.al('firma')) || ''));
+  const goster = () => { const t = f.durum.value === 'takili'; $('kMontaj').hidden = !t; for (const i of ['kKisi', 'kTarih']) $(i).required = t; for (const r of f.firmaSec) r.required = t;
+    const baska = f.firmaSec.value === '' && [...f.firmaSec].some(r => r.checked); if (baska && ['Esta', 'Embay'].includes($('kFirma').value)) $('kFirma').value = ''; $('kFirma').hidden = !baska; $('kFirma').required = t && baska; if ($('kUyari')) $('kUyari').hidden = !t || yonetici(); };
+  if (kilitli) {
+    $('kKisi').value = k.montajci; $('kTarih').value = k.montaj_tarihi || ''; 
+    for (const i of f) if (i.matches('input,textarea')) i.disabled = true;
+    $('kMontaj').hidden = !k.montajci; $('kFirma').hidden = !k.firma || ['Esta', 'Embay'].includes(firmaAd(k.firma));
+  } else { $('kf').addEventListener('change', goster); goster(); }
+  p.addEventListener('close', () => { if (G) { G.sec = null; if ($('etiketler') && !$('plan').hidden) etiketCiz(); } }, { once: true });
   $('kf').onsubmit = async e => {
-    e.preventDefault();
+    e.preventDefault(); if (kilitli) return;
     const durum = f.durum.value, q = { id: crypto.randomUUID(), uid: ben.id, kapi_id: id, durum, firma: '', montajci: '', montaj_tarihi: null, notu: $('kNot').value.trim(), zaman: new Date().toISOString() };
     if (durum === 'takili') {
-      const yazilan = $('kFirma').value.trim();
+      const yazilan = f.firmaSec.value || $('kFirma').value.trim();
       q.montajci = $('kKisi').value.trim(); q.montaj_tarihi = $('kTarih').value; q.firma = firmalar().get(anahtar(yazilan)) ?? yazilan;
       if (!q.montajci || !q.firma) return bildir('Ad soyad ve firma boş olamaz.');
       tercih.yaz('firma', q.firma); tercih.yaz('montajci', q.montajci);
@@ -383,7 +418,7 @@ function kapiPenceresi(id) {
   };
   $('kGecmis').ontoggle = async () => {
     const h = $('kGec'); if (!$('kGecmis').open || h.dataset.ok) return; h.dataset.ok = 1; h.textContent = 'Yükleniyor…';
-    try { const l = await depo.gecmis(id); h.innerHTML = l.map(g => `<p>${tarih(g.zaman)} · ${esc(g.kullanici_ad)} · ${esc(DURUM[g.durum]?.[1])}${g.montajci ? ` · Montaj: ${esc(g.montajci)}, ${esc(g.firma)}, ${gun(g.montaj_tarihi)}` : ''}${g.notu ? ' · ' + esc(g.notu) : ''}</p>`).join('') || '<p>Kayıt yok.</p>'; }
+    try { const l = await depo.gecmis(id); h.innerHTML = l.map(g => `<p>${tarih(g.zaman)} · ${esc(g.kullanici_ad)} · ${esc(DURUM[g.durum]?.[1])}${g.montajci ? ` · Montaj: ${esc(g.montajci)}, ${esc(firmaAd(g.firma))}, ${gun(g.montaj_tarihi)}` : ''}${g.notu ? ' · ' + esc(g.notu) : ''}</p>`).join('') || '<p>Kayıt yok.</p>'; }
     catch { h.textContent = 'Geçmiş için bağlantı gerekli.'; }
   };
   $('kf').addEventListener('click', e => {
@@ -467,7 +502,7 @@ async function excel(bina) {
         const m = l.filter(y => y.durum === 'takili'), f = a => m.filter(y => anahtar(y.firma) === a).length;
         ozet.push([x, TIP[t], l.length, m.length, ...fr.map(x => f(x[0])), f(''), say(l, 'degil'), say(l, 'yok')].map(value => ({ value })));
       }
-      for (const y of k) liste.push([x, y.ad, TIP[y.tip], y.olcu, TEDARIK[y.tedarik] ?? '', DURUM[y.durum][1], y.montajci, y.firma, gun(y.montaj_tarihi), y.notu, y.isaretleyen, tarih(y.isaret_zamani)].map(value => ({ value: value || null })));
+      for (const y of k) liste.push([x, y.ad, TIP[y.tip], y.olcu, TEDARIK[y.tedarik] ?? '', DURUM[y.durum][1], y.montajci, firmaAd(y.firma), gun(y.montaj_tarihi), y.notu, y.isaretleyen, tarih(y.isaret_zamani)].map(value => ({ value: value || null })));
     }
     const blob = await window.writeXlsxFile([
       { sheet: 'Özet', data: ozet, columns: [8, 12, 9, 9, ...fr.map(() => 14), 14, 13, 11].map(width => ({ width })), stickyRowsCount: 1 },

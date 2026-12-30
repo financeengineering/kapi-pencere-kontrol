@@ -83,6 +83,7 @@ create or replace function public.isaretle(
 language plpgsql security definer set search_path = '' as $$
 declare
   v_ad text;
+  v_eski text;
   v_zaman timestamptz := least(p_zaman, now());
   v_firma text := trim(coalesce(p_firma, ''));
   v_montajci text := trim(coalesce(p_montajci, ''));
@@ -100,8 +101,13 @@ begin
   else
     v_montajci := ''; v_firma := ''; p_montaj_tarihi := null;
   end if;
-  perform 1 from public.kapilar where id = p_kapi for update;
+  select durum into v_eski from public.kapilar where id = p_kapi for update;
   if not found then return; end if;
+  if exists (select 1 from public.isaretler where id = p_id) then return; end if;   -- bağlantı koptuğu için tekrar gelen kayıt
+  -- Takılı bir kapıyı yalnızca yönetici değiştirir.
+  if v_eski = 'takili' and public.rolum() <> 'yonetici' then
+    raise exception 'Kapı zaten takılı, yalnızca yönetici değiştirebilir' using errcode = 'KPK01';
+  end if;
   select ad into v_ad from public.kullanicilar where id = auth.uid();
   insert into public.isaretler (id, kapi_id, durum, firma, montajci, montaj_tarihi, notu, kullanici_id, kullanici_ad, zaman)
   values (p_id, p_kapi, p_durum, v_firma, v_montajci, p_montaj_tarihi, left(p_not, 1000), auth.uid(), v_ad, v_zaman)
