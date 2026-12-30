@@ -46,7 +46,7 @@ function supabaseDepo() {
         return !navigator.onLine || (error && agHatasi(error)) ? (await kvAl('ben')) ?? null : null;
       }
       try {
-        const k = await al(sb.from('kullanicilar').select('id,ad,eposta,rol').eq('id', session.user.id).maybeSingle());
+        const k = await al(sb.from('kullanicilar').select('id,ad,firma,eposta,rol').eq('id', session.user.id).maybeSingle());
         if (!k) return { id: session.user.id, ad: session.user.email, rol: 'bekliyor' };
         await kvYaz('ben', k);
         return k;
@@ -61,6 +61,8 @@ function supabaseDepo() {
       const d = await al(sb.auth.signUp({ email: eposta, password, options: { data: { ad } } }));
       return !!d.session;               // false: e-posta onayı bekleniyor
     },
+    // E-postasız kayıt: kişi bu tarayıcıda tanınır, yönetici yetki verene kadar hiçbir şey göremez.
+    kaydol: (ad, firma) => al(sb.auth.signInAnonymously({ options: { data: { ad, firma } } })),
     async cikis() {
       await sb.auth.signOut({ scope: 'local' });
       for (const k of await kvAnahtarlar()) if (!k.startsWith('kuyruk:')) await kvSil(k);
@@ -95,6 +97,7 @@ function supabaseDepo() {
     kapiSil: id => al(sb.from('kapilar').delete().eq('id', id)),
     gecmis: id => al(sb.from('isaretler').select('*').eq('kapi_id', id).order('zaman', { ascending: false }).limit(20)),
     kullanicilar: () => al(sb.from('kullanicilar').select('*').order('kayit_zamani')),
+    bekleyen: async () => (await al(sb.from('kullanicilar').select('id').eq('rol', 'bekliyor'))).length,
     rolVer: (id, rol) => al(sb.from('kullanicilar').update({ rol }).eq('id', id)),
   };
 }

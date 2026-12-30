@@ -4,10 +4,13 @@
 create table if not exists public.kullanicilar (
   id uuid primary key references auth.users(id) on delete cascade,
   ad text not null default '',
-  eposta text not null default '',
+  firma text not null default '',
+  eposta text not null default '',          -- e-postasız kayıtta boş
   rol text not null default 'bekliyor' check (rol in ('bekliyor','saha','yonetici')),
   kayit_zamani timestamptz not null default now()
 );
+
+alter table public.kullanicilar add column if not exists firma text not null default '';
 
 create table if not exists public.pdfler (
   id uuid primary key,
@@ -58,16 +61,17 @@ language sql stable security definer set search_path = '' as $$
   select coalesce((select rol from public.kullanicilar where id = auth.uid()), 'bekliyor')
 $$;
 
--- İlk kayıt olan kişi yönetici olur, sonrakiler onay bekler.
+-- E-postayla ilk kayıt olan kişi yönetici olur. Sonrakiler ve e-postasız kaydolanlar onay bekler.
 create or replace function public.yeni_kullanici() returns trigger
 language plpgsql security definer set search_path = '' as $$
 begin
   lock table public.kullanicilar in share row exclusive mode;
-  insert into public.kullanicilar (id, ad, eposta, rol)
+  insert into public.kullanicilar (id, ad, firma, eposta, rol)
   values (new.id,
-          left(coalesce(nullif(trim(new.raw_user_meta_data->>'ad'), ''), split_part(new.email, '@', 1)), 80),
+          left(coalesce(nullif(trim(new.raw_user_meta_data->>'ad'), ''), nullif(split_part(new.email, '@', 1), ''), 'Adsız'), 80),
+          left(coalesce(trim(new.raw_user_meta_data->>'firma'), ''), 80),
           coalesce(new.email, ''),
-          case when exists (select 1 from public.kullanicilar) then 'bekliyor' else 'yonetici' end)
+          case when coalesce(new.email, '') = '' or exists (select 1 from public.kullanicilar where eposta <> '') then 'bekliyor' else 'yonetici' end)
   on conflict (id) do nothing;
   return new;
 end $$;

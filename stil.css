@@ -92,3 +92,5 @@ dialog h2{font-size:26px;margin:0}
   .bina:hover,.sira:hover{background:var(--alan)}
 }
 .suz select{min-width:120px}
+.bekleyen{display:inline-flex;align-items:center;text-decoration:none;color:inherit}
+#gFirma{margin-top:4px}

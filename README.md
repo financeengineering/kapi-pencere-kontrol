@@ -15,6 +15,7 @@ Bu depoda yalnızca kod var. PDF'ler ve işaretler buraya konmaz; Supabase'de, g
 2. **SQL Editor**'de `supabase/kurulum.sql` dosyasının tamamını çalıştır.
 3. **Authentication → Sign In / Providers → Email** içinde **Confirm email** seçeneğini kapat. Yeni kayıtlar yine de yönetici onayı olmadan hiçbir şey göremez.
 4. Projenin API ayarlarından **Project URL** ve **publishable** (eski adıyla *anon*) anahtarı `config.js` içine yaz. *secret / service_role* anahtarını asla yazma.
+5. **Authentication → Sign In / Providers** içinde **Allow anonymous sign-ins** seçeneğini aç. Sahadakiler böylece e-postasız, yalnızca ad ve firma yazarak kaydolur.
 
 ### 2. GitHub Pages (site)
 1. GitHub'ın ücretsiz planında Pages yalnızca herkese açık depoda çalışır. **Settings → General → Change visibility** ile depoyu herkese açık yap veya ücretli plana geç.
@@ -22,7 +23,9 @@ Bu depoda yalnızca kod var. PDF'ler ve işaretler buraya konmaz; Supabase'de, g
 3. Site `https://<kullanıcı>.github.io/kapi-pencere-kontrol/` adresinde açılır.
 
 ### 3. İlk giriş
-**İlk kayıt olan kişi yönetici olur.** Adresi kimseye vermeden önce siteye girip kendin kayıt ol. Sonrakiler kayıt olunca menü → **Kullanıcılar** ekranından *Saha* veya *Yönetici* yetkisi ver.
+**E-postayla ilk kayıt olan kişi yönetici olur.** Adresi kimseye vermeden önce siteye girip *E-posta hesabım var → E-posta ile kayıt ol* ile kendin kayıt ol. Sonrakiler kayıt olunca menü → **Kullanıcılar** ekranından *Saha* veya *Yönetici* yetkisi ver.
+
+E-postasız kayıt o telefondaki tarayıcıya bağlıdır. Telefon değişirse, tarayıcı verisi silinirse veya kişi çıkış yaparsa yeniden kaydolur ve yeniden yetki alır.
 
 ## Dosyalar
 `app.js` ekranlar · `depo.js` veri ve çevrimdışı kuyruk · `pdf.js` PDF çizme ve etiket okuma · `sw.js` çevrimdışı açılış · `supabase/kurulum.sql` tablolar ve yetkiler · `vendor/` dış kütüphaneler (pdf.js, supabase-js, write-excel-file)

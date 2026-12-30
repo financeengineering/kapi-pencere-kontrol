@@ -16,7 +16,7 @@ function firmalar() { const m = new Map([['ESTA', 'Esta'], ['EMBAY', 'Embay']]);
 const firmaAd = f => f ? firmalar().get(anahtar(f)) ?? f : '';
 const tercih = { al: k => { try { return localStorage.getItem(k) } catch { return null } }, yaz: (k, v) => { try { localStorage.setItem(k, v) } catch {} } };
 
-let ben = null, pdfler = [], kapilar = new Map(), kuyruk = [], sonHata = '', cekildi = '';
+let ben = null, pdfler = [], kapilar = new Map(), kuyruk = [], sonHata = '', cekildi = '', bekleyen = 0;
 
 /* ---------- veri ---------- */
 // Henüz gönderilmemiş işaretler sunucudaki kaydın üstünde gösterilir.
@@ -67,6 +67,7 @@ async function esitleBir() {
     pdfler = y.pdfler;
     if (!sonra) kapilar = new Map();
     for (const k of y.kapilar) { kapilar.set(k.id, k); if (k.guncellendi > cekildi) cekildi = k.guncellendi; }
+    if (yonetici() && depo.ortak) bekleyen = await depo.bekleyen();
     await kvYaz('onbellek', { pdfler, kapilar: [...kapilar.values()] });
   } catch (e) {
     sonHata = agHatasi(e) ? 'Bağlantı yok' : e.message;
@@ -99,40 +100,58 @@ function onayla(soru, dugme) {
 }
 
 /* ---------- giriş ---------- */
-function girisEkrani(yeni = false) {
+// 'kaydol': yalnızca ad ve firma. 'giris' ve 'kayit': e-posta ve şifreyle.
+function girisEkrani(tur = 'kaydol') {
+  const baslik = { kaydol: 'Kaydol', giris: 'E-posta ile giriş', kayit: 'E-posta ile kayıt' }[tur], dugme = { kaydol: 'Kaydol', giris: 'Giriş yap', kayit: 'Kayıt ol' }[tur];
+  const ad = '<label for="gAd">Ad soyad</label><input id="gAd" required maxlength="80" autocomplete="name">';
   $('baslik').textContent = 'Kapı pencere kontrol';
-  $('ana').innerHTML = `<div class="ic" style="max-width:420px"><h2>${yeni ? 'Kayıt ol' : 'Giriş yap'}</h2>
-  <form id="giris">${yeni ? '<label for="gAd">Ad soyad</label><input id="gAd" required maxlength="80" autocomplete="name">' : ''}
-  <label for="gPosta">E-posta</label><input id="gPosta" type="email" required autocomplete="username">
-  <label for="gSifre">Şifre</label><input id="gSifre" type="password" required minlength="8" autocomplete="${yeni ? 'new-password' : 'current-password'}">
+  $('ana').innerHTML = `<div class="ic" style="max-width:420px"><h2>${baslik}</h2>
+  <form id="giris">${tur === 'kaydol' ? `<p class="kucuk">Adını ve firmanı yaz. Yönetici sana yetki verince binalar açılır.</p>${ad}
+  <label id="gfl">Çalıştığın firma</label><fieldset class="uclu" aria-labelledby="gfl">${[['Esta', 'Esta'], ['Embay', 'Embay'], ['', 'Başka']].map(([v, a]) => `<label><input type="radio" name="gFirmaSec" value="${v}" required><span>${a}</span></label>`).join('')}</fieldset>
+  <input id="gFirma" maxlength="80" placeholder="Firma adı" aria-label="Firma adı" autocomplete="organization" hidden>`
+    : `${tur === 'kayit' ? ad : ''}<label for="gPosta">E-posta</label><input id="gPosta" type="email" required autocomplete="username">
+  <label for="gSifre">Şifre</label><input id="gSifre" type="password" required minlength="8" autocomplete="${tur === 'kayit' ? 'new-password' : 'current-password'}">`}
   <p class="hata" id="gHata" role="alert"></p>
-  <button class="dugme ana" style="width:100%">${yeni ? 'Kayıt ol' : 'Giriş yap'}</button></form>
-  <p><button class="dugme" id="gDegis" style="width:100%">${yeni ? 'Hesabım var, giriş yap' : 'Hesabım yok, kayıt ol'}</button></p></div>`;
-  $('gDegis').onclick = () => girisEkrani(!yeni);
-  $('giris').onsubmit = async e => {
+  <button class="dugme ana" style="width:100%">${dugme}</button></form>
+  <p><button class="dugme" id="gDegis" style="width:100%">${tur === 'kaydol' ? 'E-posta hesabım var' : 'E-postasız kaydol'}</button></p>
+  ${tur === 'giris' ? '<p><button class="dugme" id="gKayit" style="width:100%">E-posta ile kayıt ol</button></p>' : ''}</div>`;
+  $('gDegis').onclick = () => girisEkrani(tur === 'kaydol' ? 'giris' : 'kaydol');
+  if ($('gKayit')) $('gKayit').onclick = () => girisEkrani('kayit');
+  const f = $('giris');
+  if (tur === 'kaydol') for (const r of f.gFirmaSec) r.onchange = () => { const b = f.gFirmaSec.value === ''; $('gFirma').hidden = !b; $('gFirma').required = b; if (b) $('gFirma').focus(); };
+  f.onsubmit = async e => {
     e.preventDefault();
-    const d = e.submitter; if (d) d.disabled = true; $('gHata').textContent = '';
+    const d = e.submitter ?? f.querySelector('.ana'); d.disabled = true; $('gHata').textContent = '';
     try {
-      if (yeni && !await depo.kayit($('gAd').value.trim(), $('gPosta').value.trim(), $('gSifre').value))
-        { girisEkrani(); bildir('E-postana gelen onay bağlantısına bas, sonra giriş yap.'); return; }
-      if (!yeni) await depo.giris($('gPosta').value.trim(), $('gSifre').value);
+      if (tur === 'kaydol') {
+        const ad = $('gAd').value.trim(), firma = f.gFirmaSec.value || $('gFirma').value.trim();
+        if (!ad || !firma) throw new Error('Ad soyad ve firma gerekli.');
+        await depo.kaydol(ad, firma);
+      } else if (tur === 'kayit') {
+        if (!await depo.kayit($('gAd').value.trim(), $('gPosta').value.trim(), $('gSifre').value))
+          { girisEkrani('giris'); bildir('E-postana gelen onay bağlantısına bas, sonra giriş yap.'); return; }
+      } else await depo.giris($('gPosta').value.trim(), $('gSifre').value);
       await basla();
     } catch (h) {
       $('gHata').textContent = /invalid login/i.test(h.message) ? 'E-posta veya şifre yanlış.' : /already registered/i.test(h.message) ? 'Bu e-posta zaten kayıtlı.'
+        : h.code === 'anonymous_provider_disabled' ? 'E-postasız kayıt henüz açılmadı. Yöneticiye haber ver.' : h.status === 429 ? 'Çok fazla deneme oldu. Biraz sonra tekrar dene.'
         : agHatasi(h) ? 'Bağlantı kurulamadı.' : h.message;
-      if (d) d.disabled = false;
+      d.disabled = false;
     }
   };
 }
 
 $('menuDugme').onclick = () => {
-  ac(`<div class="govde"><h2>${esc(ben.ad)}</h2><p class="kucuk">${ben.rol === 'yonetici' ? 'Yönetici' : ben.rol === 'saha' ? 'Saha' : 'Onay bekliyor'}</p>
+  ac(`<div class="govde"><h2>${esc(ben.ad)}</h2><p class="kucuk">${ben.rol === 'yonetici' ? 'Yönetici' : ben.rol === 'saha' ? 'Saha' : 'Onay bekliyor'}${ben.firma ? ' · ' + esc(ben.firma) : ''}</p>
   <div class="alt" style="flex-direction:column">${yonetici() && depo.ortak ? '<button class="dugme" id="mKisi">Kullanıcılar</button>' : ''}
   <button class="dugme" id="mExcel">Excel indir</button>${depo.ortak ? '<button class="dugme" id="mCik">Çıkış yap</button>' : ''}<button class="dugme" data-kapat>Kapat</button></div></div>`);
   $('mExcel').onclick = () => { kapat(); excel(); };
   if ($('mKisi')) $('mKisi').onclick = () => { kapat(); location.hash = '#/kullanicilar'; };
   if ($('mCik')) $('mCik').onclick = async () => {
-    if (kuyruk.length && !await onayla(`${kuyruk.length} işaret henüz gönderilmedi. Aynı hesapla bu telefondan tekrar girince gönderilir.`, 'Yine de çık')) return;
+    if (!ben.eposta) {                               // e-postasız hesap çıkınca geri açılamaz
+      if (!await onayla(`Çıkarsan bu kayıt kapanır. Yeniden kaydolman ve yöneticinin yeniden yetki vermesi gerekir.${kuyruk.length ? ` Gönderilmemiş ${kuyruk.length} işaret de kaybolur.` : ''}`, 'Yine de çık')) return;
+      for (const q of kuyruk) await kvSil('kuyruk:' + q.id);
+    } else if (kuyruk.length && !await onayla(`${kuyruk.length} işaret henüz gönderilmedi. Aynı hesapla bu telefondan tekrar girince gönderilir.`, 'Yine de çık')) return;
     await depo.cikis(); location.hash = '#/'; location.reload();
   };
 };
@@ -148,6 +167,7 @@ function binalarEkrani() {
   $('baslik').textContent = 'Kapı pencere kontrol';
   const l = binalar(), hepsi = [...kapilar.values()].map(hal);
   $('ana').innerHTML = `<div class="ic"><h2>${hepsi.length ? `${say(hepsi, 'takili')} / ${hepsi.length} takılı` : 'Binalar'}</h2>
+  ${yonetici() && bekleyen ? `<p><a class="dugme bekleyen" href="#/kullanicilar">${bekleyen} kişi yetki bekliyor</a></p>` : ''}
   ${yonetici() ? '<p><button class="dugme ana" id="yukle">PDF yükle</button></p>' : ''}
   <div class="binalar">${l.map(b => {
     const k = binaKapilari(b);
@@ -419,7 +439,7 @@ function kapiPenceresi(id) {
   $('kKisi').value = k.montajci || tercih.al('montajci') || (depo.ortak ? ben.ad : '');
   $('kTarih').value = k.montaj_tarihi || bugun();
   const firmaKoy = v => { for (const r of f.firmaSec) r.checked = !!v && (r.value === v || (!r.value && v !== 'Esta' && v !== 'Embay')); $('kFirma').value = v; };
-  firmaKoy(firmaAd(k.firma || (kilitli ? '' : tercih.al('firma')) || ''));
+  firmaKoy(firmaAd(k.firma || (kilitli ? '' : tercih.al('firma') || ben.firma) || ''));
   const goster = () => { const t = f.durum.value === 'takili'; $('kMontaj').hidden = !t; for (const i of ['kKisi', 'kTarih']) $(i).required = t; for (const r of f.firmaSec) r.required = t;
     const baska = f.firmaSec.value === '' && [...f.firmaSec].some(r => r.checked); if (baska && ['Esta', 'Embay'].includes($('kFirma').value)) $('kFirma').value = ''; $('kFirma').hidden = !baska; $('kFirma').required = t && baska; if ($('kUyari')) $('kUyari').hidden = !t || yonetici(); };
   if (kilitli) {
@@ -501,10 +521,11 @@ function binaMenu() {
 async function kullanicilarEkrani() {
   $('baslik').textContent = 'Kullanıcılar'; $('ana').innerHTML = '<p class="bos">Yükleniyor…</p>';
   try {
-    const l = await depo.kullanicilar();
+    const l = (await depo.kullanicilar()).sort((a, b) => (b.rol === 'bekliyor') - (a.rol === 'bekliyor'));     // yetki bekleyenler üstte
+    const ayni = u => l.some(x => x !== u && x.rol !== 'bekliyor' && anahtar(x.ad) === anahtar(u.ad));
     if (location.hash !== '#/kullanicilar') return;
-    $('ana').innerHTML = `<div class="ic"><p class="kucuk">Kayıt olan kişi, sen "Saha" veya "Yönetici" seçene kadar hiçbir şey göremez.</p>${l.map((u, i) => `<div class="dosya"><b>${esc(u.ad)}</b> <span class="kucuk">${esc(u.eposta)}</span>
-    ${u.id === ben.id ? '<p class="kucuk">Yönetici (sen)</p>' : `<label for="r${i}">Yetki</label><select id="r${i}" data-u="${i}">${[['bekliyor', 'Kapalı (onay bekliyor)'], ['saha', 'Saha: işaretler'], ['yonetici', 'Yönetici: her şey']].map(([v, a]) => `<option value="${v}" ${u.rol === v ? 'selected' : ''}>${a}</option>`).join('')}</select>`}</div>`).join('')}</div>`;
+    $('ana').innerHTML = `<div class="ic"><p class="kucuk">Kayıt olan kişi, sen "Saha" veya "Yönetici" seçene kadar hiçbir şey göremez.</p>${l.map((u, i) => `<div class="dosya"><b>${esc(u.ad)}</b> <span class="kucuk">${[u.firma, u.eposta, 'kayıt ' + tarih(u.kayit_zamani)].filter(Boolean).map(esc).join(' · ')}</span>${u.rol === 'bekliyor' && ayni(u) ? '<p class="kucuk">Aynı adla yetkili bir kayıt daha var. Kişi telefon değiştirdiyse eskisini kapat.</p>' : ''}
+    ${u.id === ben.id ? '<p class="kucuk">Yönetici (sen)</p>' : `<label for="r${i}">Yetki</label><select id="r${i}" data-u="${i}">${[['bekliyor', 'Yetki yok'], ['saha', 'Saha: işaretler'], ['yonetici', 'Yönetici: her şey']].map(([v, a]) => `<option value="${v}" ${u.rol === v ? 'selected' : ''}>${a}</option>`).join('')}</select>`}</div>`).join('')}</div>`;
     for (const s of document.querySelectorAll('[data-u]')) s.onchange = async () => {
       const u = l[s.dataset.u];
       try { await depo.rolVer(u.id, s.value); u.rol = s.value; bildir('Yetki kaydedildi.'); } catch (h) { s.value = u.rol; bildir('Kaydedilemedi: ' + h.message); }
@@ -553,13 +574,14 @@ function tazele() {
   if (!ben || ben.rol === 'bekliyor') return;
   if (G) binaTazele(); else if (location.hash !== '#/kullanicilar') { const y = $('ana').scrollTop; yonlendir(); $('ana').scrollTop = y; }
 }
+let onayTimer;
 async function basla() {
   try { ben = await depo.oturum(); } catch (e) { $('ana').innerHTML = `<p class="bos">Açılamadı: ${esc(e.message)}</p>`; return; }
   $('deneme').hidden = depo.ortak; $('menuDugme').hidden = !ben;
   if (!ben) return girisEkrani();
   if (ben.rol === 'bekliyor') {
-    $('ana').innerHTML = '<div class="ic"><h2>Onay bekleniyor</h2><p>Kaydın alındı. Yönetici yetki verince binalar burada açılır.</p><button class="dugme ana" id="yenile">Tekrar bak</button></div>';
-    $('yenile').onclick = () => basla(); return;
+    $('ana').innerHTML = '<div class="ic"><h2>Yetki bekleniyor</h2><p>Kaydın alındı. Yönetici yetki verince binalar burada kendiliğinden açılır.</p><button class="dugme ana" id="yenile">Tekrar bak</button></div>';
+    $('yenile').onclick = () => basla(); clearTimeout(onayTimer); onayTimer = setTimeout(() => ben?.rol === 'bekliyor' && basla(), 20000); return;
   }
   const o = await kvAl('onbellek'); if (o) { pdfler = o.pdfler; kapilar = new Map(o.kapilar.map(k => [k.id, k])); }
   await kuyrukOku(); durumYaz(); yonlendir(); await tamCek();
