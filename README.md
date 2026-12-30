@@ -3,6 +3,7 @@
 Sahada telefondan kapı, büyük kapı ve pencere montajını plan üzerinde işaretlemek için web sitesi.
 
 - **Saha:** binayı ve katı seçer, planda kapıya dokunur, *Takılı / Takılı değil / Bilgi yok* seçip kaydeder. *Takılı* için montajı yapanın adı, montaj tarihi ve çalıştığı firma zorunludur; not eklenebilir. Takılı işaretlenen kapıyı artık yalnızca yönetici değiştirebilir. Bağlantı yoksa işaret telefonda bekler, bağlantı gelince gönderilir. Bir plan, telefonda bir kez açıldıysa bağlantısız da açılır.
+- **Görüntüleme:** planları, listeyi ve Excel'i görür, hiçbir şeyi değiştiremez.
 - **Yönetici:** PDF yükler, kullanıcılara yetki verir, planda elle kapı ekler, Excel indirir.
 - Kontrol PDF'lerindeki etiketler (numara, ölçü, S/E, ✓/✕) kendiliğinden okunur. Etiketsiz çizimde kapılar elle eklenir.
 
@@ -25,7 +26,7 @@ Bu depoda yalnızca kod var. PDF'ler ve işaretler buraya konmaz; Supabase'de, g
 3. Site `https://<kullanıcı>.github.io/kapi-pencere-kontrol/` adresinde açılır.
 
 ### 3. İlk giriş
-**E-postayla ilk kayıt olan kişi yönetici olur.** Adresi kimseye vermeden önce siteye girip *E-posta hesabım var → E-posta ile kayıt ol* ile kendin kayıt ol. Sonrakiler kayıt olunca menü → **Kullanıcılar** ekranından *Saha* veya *Yönetici* yetkisi ver.
+**E-postayla ilk kayıt olan kişi yönetici olur.** Adresi kimseye vermeden önce siteye girip *E-posta hesabım var → E-posta ile kayıt ol* ile kendin kayıt ol. Sonrakiler kayıt olunca menü → **Kullanıcılar** ekranından *Görüntüleme*, *Saha* veya *Yönetici* yetkisi ver.
 
 E-postasız kayıt o telefondaki tarayıcıya bağlıdır. Telefon değişirse, tarayıcı verisi silinirse veya kişi çıkış yaparsa yeniden kaydolur ve yeniden yetki alır.
 

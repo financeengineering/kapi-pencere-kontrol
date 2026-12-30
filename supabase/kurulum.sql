@@ -6,11 +6,14 @@ create table if not exists public.kullanicilar (
   ad text not null default '',
   firma text not null default '',
   eposta text not null default '',          -- e-postasız kayıtta boş
-  rol text not null default 'bekliyor' check (rol in ('bekliyor','saha','yonetici')),
+  rol text not null default 'bekliyor' check (rol in ('bekliyor','izleyici','saha','yonetici')),
   kayit_zamani timestamptz not null default now()
 );
 
 alter table public.kullanicilar add column if not exists firma text not null default '';
+-- izleyici: her şeyi görür, hiçbir şeyi değiştiremez
+alter table public.kullanicilar drop constraint if exists kullanicilar_rol_check;
+alter table public.kullanicilar add constraint kullanicilar_rol_check check (rol in ('bekliyor','izleyici','saha','yonetici'));
 
 create table if not exists public.pdfler (
   id uuid primary key,
@@ -179,17 +182,17 @@ create policy rol_ver on public.kullanicilar for update to authenticated
   with check ((select public.rolum()) = 'yonetici' and id <> (select auth.uid()));
 
 drop policy if exists oku on public.pdfler;
-create policy oku on public.pdfler for select to authenticated using ((select public.rolum()) in ('saha','yonetici'));
+create policy oku on public.pdfler for select to authenticated using ((select public.rolum()) in ('izleyici','saha','yonetici'));
 drop policy if exists ekle on public.pdfler;
 create policy ekle on public.pdfler for insert to authenticated with check ((select public.rolum()) = 'yonetici');
 
 drop policy if exists oku on public.kapilar;
-create policy oku on public.kapilar for select to authenticated using ((select public.rolum()) in ('saha','yonetici'));
+create policy oku on public.kapilar for select to authenticated using ((select public.rolum()) in ('izleyici','saha','yonetici'));
 drop policy if exists sil on public.kapilar;
 create policy sil on public.kapilar for delete to authenticated using ((select public.rolum()) = 'yonetici');
 
 drop policy if exists oku on public.isaretler;
-create policy oku on public.isaretler for select to authenticated using ((select public.rolum()) in ('saha','yonetici'));
+create policy oku on public.isaretler for select to authenticated using ((select public.rolum()) in ('izleyici','saha','yonetici'));
 
 revoke execute on function public.rolum(), public.yeni_kullanici(),
   public.isaretle(uuid,uuid,text,text,date,text,text,timestamptz),
@@ -203,7 +206,7 @@ insert into storage.buckets (id, name, public) values ('pdfler', 'pdfler', false
 on conflict (id) do update set public = false;
 drop policy if exists kpk_oku on storage.objects;
 create policy kpk_oku on storage.objects for select to authenticated
-  using (bucket_id = 'pdfler' and (select public.rolum()) in ('saha','yonetici'));
+  using (bucket_id = 'pdfler' and (select public.rolum()) in ('izleyici','saha','yonetici'));
 drop policy if exists kpk_yukle on storage.objects;
 create policy kpk_yukle on storage.objects for insert to authenticated
   with check (bucket_id = 'pdfler' and (select public.rolum()) = 'yonetici');

@@ -34,7 +34,7 @@ function hal(k) {
 }
 const binaKapilari = bina => [...kapilar.values()].filter(k => k.bina === bina).map(hal).sort((a, b) => sirala(a.ad, b.ad));
 const binalar = () => [...new Set([...pdfler.map(p => p.bina), ...[...kapilar.values()].map(k => k.bina)])].sort(sirala);
-const yonetici = () => ben?.rol === 'yonetici';
+const yonetici = () => ben?.rol === 'yonetici', izleyici = () => ben?.rol === 'izleyici';
 
 async function kuyrukOku() {
   const c = [];
@@ -53,6 +53,10 @@ function esitle() {
 async function esitleBir() {
   sonHata = '';
   try {
+    if (depo.ortak) {                                // yönetici yetkiyi değiştirdiyse ekran hemen uysun
+      const y = await depo.oturum();
+      if (y && y.rol !== ben.rol) { setTimeout(basla); return; }
+    }
     await kuyrukOku();
     for (const q of [...kuyruk]) {
       try { await depo.isaretGonder(q); }
@@ -152,7 +156,7 @@ function girisEkrani(tur = 'kaydol') {
 }
 
 $('menuDugme').onclick = () => {
-  ac(`<div class="govde"><h2>${esc(ben.ad)}</h2><p class="kucuk">${ben.rol === 'yonetici' ? t('Yönetici') : ben.rol === 'saha' ? t('Saha') : t('Onay bekliyor')}${ben.firma ? ' · ' + esc(firmaAd(ben.firma)) : ''}</p>
+  ac(`<div class="govde"><h2>${esc(ben.ad)}</h2><p class="kucuk">${ben.rol === 'yonetici' ? t('Yönetici') : ben.rol === 'saha' ? t('Saha') : izleyici() ? t('Görüntüleme') : t('Onay bekliyor')}${ben.firma ? ' · ' + esc(firmaAd(ben.firma)) : ''}</p>
   <div class="alt" style="flex-direction:column">${yonetici() && depo.ortak ? `<button class="dugme" id="mKisi">${t('Kullanıcılar')}</button>` : ''}
   <button class="dugme" id="mExcel">${t('Excel indir')}</button>${depo.ortak ? `<button class="dugme" id="mCik">${t('Çıkış yap')}</button>` : ''}<button class="dugme" data-kapat>${t('Kapat')}</button></div></div>`);
   $('mExcel').onclick = () => { kapat(); excel(); };
@@ -433,7 +437,7 @@ function listeCiz() {
 /* ---------- işaretleme ---------- */
 function kapiPenceresi(id) {
   const k = hal(kapilar.get(id)); G.sec = id; G.odak = null; if (!$('plan').hidden) etiketCiz();
-  const kilitli = k.durum === 'takili' && !yonetici();        // sunucu da aynı kuralı uygular
+  const kilitli = izleyici() || k.durum === 'takili' && !yonetici();        // sunucu da aynı kuralı uygular
   const yerler = k.yerler.map(y => { const p = pdfler.find(p => p.id === y.pdf), s = p?.sayfalar.find(s => s.no === y.sayfa); return s && { v: y.pdf + ':' + y.sayfa, ad: sayfaAdi(p, s) }; }).filter(Boolean);
   const p = ac(`<form id="kf"><h2>${esc(k.ad)}</h2><p class="kucuk" style="margin:2px 0">${[TIP[k.tip], k.olcu && t('{0} mm', k.olcu), k.tedarik && t('Tedarik: {0}', TEDARIK[k.tedarik])].filter(Boolean).map(esc).join(' · ')}</p>
   <fieldset class="uclu buyukce" aria-label="${t('Durum')}">${Object.entries(DURUM).map(([v, [i, a]]) => `<label><input type="radio" name="durum" value="${v}" ${k.durum === v ? 'checked' : ''}><span><b>${i}</b>${a}</span></label>`).join('')}</fieldset>
@@ -443,7 +447,7 @@ function kapiPenceresi(id) {
   <input id="kFirma" maxlength="80" placeholder="${t('Firma adı')}" aria-label="${t('Firma adı')}" list="firmalar" autocomplete="organization"><datalist id="firmalar">${[...firmalar().values()].slice(2).map(f => `<option value="${esc(f)}">`).join('')}</datalist></div>
   <label for="kNot">${t('Not')}</label><textarea id="kNot" rows="2" maxlength="1000">${esc(k.notu)}</textarea>
   <p class="kucuk">${k.isaret_zamani ? t('Son işaret: {0}, {1}', esc(k.isaretleyen), tarih(k.isaret_zamani)) + (k.bekler ? ' ' + t('(gönderilmeyi bekliyor)') : '') : t('Uygulamada henüz işaretlenmedi. Görünen durum PDF\'ten geliyor.')}</p>
-  ${kilitli ? `<p><b>${t('Takılı kapıyı yalnızca yönetici değiştirebilir.')}</b></p>` : `<p id="kUyari" class="kucuk" hidden>${t('Takılı olarak kaydettikten sonra yalnızca yönetici değiştirebilir.')}</p>`}
+  ${izleyici() ? `<p><b>${t('Yalnızca görüntüleme yetkin var.')}</b></p>` : kilitli ? `<p><b>${t('Takılı kapıyı yalnızca yönetici değiştirebilir.')}</b></p>` : `<p id="kUyari" class="kucuk" hidden>${t('Takılı olarak kaydettikten sonra yalnızca yönetici değiştirebilir.')}</p>`}
   <div class="alt sabit"><button type="button" class="dugme" data-kapat>${t('Kapat')}</button>${kilitli ? '' : `<button class="dugme ana">${t('Kaydet')}</button>`}</div>
   <details id="kGecmis"><summary class="kucuk" style="padding:12px 0">${t('Geçmiş ve yerler')}</summary><div id="kGec" class="kucuk"></div>
   <div class="satir">${yerler.map((y, i) => `<button type="button" class="dugme" data-yer="${i}">${esc(y.ad)}</button>`).join('')}${yonetici() ? `<button type="button" class="dugme tehlike" id="kSil">${t('Kapıyı sil')}</button>` : ''}</div></details></form>`);
@@ -537,8 +541,8 @@ async function kullanicilarEkrani() {
     const l = (await depo.kullanicilar()).sort((a, b) => (b.rol === 'bekliyor') - (a.rol === 'bekliyor'));     // yetki bekleyenler üstte
     const ayni = u => l.some(x => x !== u && x.rol !== 'bekliyor' && anahtar(x.ad) === anahtar(u.ad));
     if (location.hash !== '#/kullanicilar') return;
-    $('ana').innerHTML = `<div class="ic"><p class="kucuk">${t('Kayıt olan kişi, sen "Saha" veya "Yönetici" seçene kadar hiçbir şey göremez.')}</p>${l.map((u, i) => `<div class="dosya"><b>${esc(u.ad)}</b> <span class="kucuk">${[firmaAd(u.firma), u.eposta, t('kayıt {0}', tarih(u.kayit_zamani))].filter(Boolean).map(esc).join(' · ')}</span>${u.rol === 'bekliyor' && ayni(u) ? `<p class="kucuk">${t('Aynı adla yetkili bir kayıt daha var. Kişi telefon değiştirdiyse eskisini kapat.')}</p>` : ''}
-    ${u.id === ben.id ? `<p class="kucuk">${t('Yönetici (sen)')}</p>` : `<label for="r${i}">${t('Yetki')}</label><select id="r${i}" data-u="${i}">${[[t('bekliyor'), t('Yetki yok')], ['saha', t('Saha: işaretler')], ['yonetici', t('Yönetici: her şey')]].map(([v, a]) => `<option value="${v}" ${u.rol === v ? 'selected' : ''}>${a}</option>`).join('')}</select>`}</div>`).join('')}</div>`;
+    $('ana').innerHTML = `<div class="ic"><p class="kucuk">${t('Kayıt olan kişi, sen yetki seçene kadar hiçbir şey göremez.')}</p>${l.map((u, i) => `<div class="dosya"><b>${esc(u.ad)}</b> <span class="kucuk">${[firmaAd(u.firma), u.eposta, t('kayıt {0}', tarih(u.kayit_zamani))].filter(Boolean).map(esc).join(' · ')}</span>${u.rol === 'bekliyor' && ayni(u) ? `<p class="kucuk">${t('Aynı adla yetkili bir kayıt daha var. Kişi telefon değiştirdiyse eskisini kapat.')}</p>` : ''}
+    ${u.id === ben.id ? `<p class="kucuk">${t('Yönetici (sen)')}</p>` : `<label for="r${i}">${t('Yetki')}</label><select id="r${i}" data-u="${i}">${[[t('bekliyor'), t('Yetki yok')], ['izleyici', t('Görüntüleme: yalnızca bakar')], ['saha', t('Saha: işaretler')], ['yonetici', t('Yönetici: her şey')]].map(([v, a]) => `<option value="${v}" ${u.rol === v ? 'selected' : ''}>${a}</option>`).join('')}</select>`}</div>`).join('')}</div>`;
     for (const s of document.querySelectorAll('[data-u]')) s.onchange = async () => {
       const u = l[s.dataset.u];
       try { await depo.rolVer(u.id, s.value); u.rol = s.value; bildir(t('Yetki kaydedildi.')); } catch (h) { s.value = u.rol; bildir(t('Kaydedilemedi: {0}', t(h.message))); }
@@ -597,6 +601,8 @@ async function basla() {
   $('deneme').hidden = depo.ortak; $('menuDugme').hidden = !ben;
   if (!ben) return girisEkrani();
   if (ben.rol === 'bekliyor') {
+    for (const k of await kvAnahtarlar()) if (/^(onbellek|parca|pdf:)/.test(k)) await kvSil(k);      // yetkisi alınan kişide veri kalmasın
+    G?.belge?.loadingTask.destroy(); G = null; if ($('pencere').open) kapat(); $('durum').hidden = true;
     $('ana').innerHTML = `<div class="ic"><h2>${t('Kaydın alındı')}</h2><p>${t('{0}, şimdi yetki bekliyorsun. Yönetici yetki verince binalar burada kendiliğinden açılır.', `<b>${esc(ben.ad)}</b>`)}</p><button class="dugme ana" id="yenile">${t('Tekrar bak')}</button></div>`;
     $('yenile').onclick = () => basla(); clearTimeout(onayTimer); onayTimer = setTimeout(() => ben?.rol === 'bekliyor' && basla(), 20000); return;
   }
