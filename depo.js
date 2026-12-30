@@ -31,14 +31,28 @@ function supabaseDepo() {
     if (error) throw Object.assign(new Error(error.message), { status: status || error.status || 0, code: error.code });
     return data;
   };
-  const hepsi = async yap => {          // sunucu tek seferde en çok 1000 satır verir
-    const c = [];
-    for (let i = 0; ; i += 1000) {
-      const d = await al(yap().range(i, i + 999));
-      c.push(...d);
-      if (d.length < 1000) return c;
+  // Bazı ağlar bir bağlantıdan gelen yanıtı ~16 KB'tan sonra kesiyor. Bu yüzden istekler küçük tutulur,
+  // yanıtsız kalan istek kısa sürede bırakılıp yeniden denenir ve inen parça kaybolmaz.
+  const PARCA = 40;
+  const sabirli = async yap => {
+    for (let i = 1; ; i++) {
+      try { return await yap(AbortSignal.timeout(7000)); }
+      catch (e) { if (i >= 5 || !navigator.onLine || !agHatasi(e)) throw e; }
     }
   };
+  async function parcaliCek(p, sonra, inince) {
+    for (let bitti = false; !bitti;) {
+      const d = await sabirli(s => {
+        let q = sb.from('kapilar').select('*');
+        if (sonra) q = q.gt('guncellendi', sonra);
+        if (p.son) q = q.gt('id', p.son);
+        return al(q.order('id').limit(PARCA).abortSignal(s));
+      });
+      p.satir.push(...d); if (d.length) p.son = d.at(-1).id;
+      bitti = d.length < PARCA; await inince?.(p);
+    }
+    return p.satir;
+  }
   return {
     ortak: true,
     async oturum() {
@@ -69,15 +83,36 @@ function supabaseDepo() {
       await sb.auth.signOut({ scope: 'local' });
       for (const k of await kvAnahtarlar()) if (!k.startsWith('kuyruk:')) await kvSil(k);
     },
-    async cek(sonra) {
-      const [pdfler, kapilar] = await Promise.all([
-        hepsi(() => sb.from('pdfler').select('*').order('id')),
-        hepsi(() => { let q = sb.from('kapilar').select('*'); if (sonra) q = q.gt('guncellendi', sonra); return q.order('id'); }),
-      ]);
-      return { pdfler, kapilar };
+    // eski: telefonda duran { pdfler, kapilar, cekildi }. Tam kopya varsa yalnızca değişenler iner.
+    async cek(eski, ilerle) {
+      const idler = (await sabirli(s => al(sb.from('pdfler').select('id').order('id').abortSignal(s)))).map(x => x.id);
+      const eksik = idler.filter(id => !eski.pdfler.some(p => p.id === id));
+      const yeni = eksik.length ? await sabirli(s => al(sb.from('pdfler').select('*').in('id', eksik).abortSignal(s))) : [];
+      const pdfler = idler.map(id => yeni.find(p => p.id === id) ?? eski.pdfler.find(p => p.id === id)).filter(Boolean);
+      const adet = () => sabirli(async s => {
+        const { count, error, status } = await sb.from('kapilar').select('id', { count: 'exact', head: true }).abortSignal(s);
+        if (error) throw Object.assign(new Error(error.message || 'network'), { status }); return count;
+      });
+      if (eski.cekildi) {
+        const m = new Map(eski.kapilar.map(k => [k.id, k])); let cekildi = eski.cekildi;
+        // Son çekimden 10 sn geriden başla: aynı anda yazılan kayıtlar kaçmasın.
+        for (const k of await parcaliCek({ satir: [] }, new Date(new Date(cekildi) - 10000).toISOString())) { m.set(k.id, k); if (k.guncellendi > cekildi) cekildi = k.guncellendi; }
+        if (m.size === await adet()) return { pdfler, kapilar: [...m.values()], cekildi };
+      }
+      // İlk açılış veya silinen kapı var: baştan, kaldığı yerden sürerek.
+      let p = await kvAl('parca');
+      if (!p || p.zaman < Date.now() - 6e5) {
+        const son = await sabirli(s => al(sb.from('kapilar').select('guncellendi').order('guncellendi', { ascending: false }).limit(1).abortSignal(s)));
+        p = { satir: [], son: '', zaman: Date.now(), cekildi: son[0]?.guncellendi ?? '' };
+      }
+      const toplam = await adet();
+      ilerle?.({ pdfler, kapilar: p.satir, toplam });
+      const kapilar = await parcaliCek(p, '', async p => { await kvYaz('parca', p); ilerle?.({ pdfler, kapilar: p.satir, toplam }); });
+      await kvSil('parca');
+      return { pdfler, kapilar, cekildi: p.cekildi };
     },
     isaretGonder: k => al(sb.rpc('isaretle', {
-      p_id: k.id, p_kapi: k.kapi_id, p_durum: k.durum, p_montajci: k.montajci, p_montaj_tarihi: k.montaj_tarihi, p_firma: k.firma, p_not: k.notu, p_zaman: k.zaman })),
+      p_id: k.id, p_kapi: k.kapi_id, p_durum: k.durum, p_montajci: k.montajci, p_montaj_tarihi: k.montaj_tarihi, p_firma: k.firma, p_not: k.notu, p_zaman: k.zaman }).abortSignal(AbortSignal.timeout(10000))),
     async pdfYukle(pdf, dosya, liste) {
       const yol = pdf.id + '.pdf';
       await al(sb.storage.from('pdfler').upload(yol, dosya, { contentType: 'application/pdf' }));
@@ -90,7 +125,20 @@ function supabaseDepo() {
         throw e;
       }
     },
-    pdfIndir: pdf => al(sb.storage.from('pdfler').download(pdf.yol)),
+    // Akış 12 sn durursa bırakır; yoksa kesilen bağlantıda sonsuza kadar beklerdi.
+    async pdfIndir(pdf, ilerle) {
+      const { data: { session } } = await sb.auth.getSession(), kes = new AbortController();
+      let t; const kur = () => { clearTimeout(t); t = setTimeout(() => kes.abort(), 12000); };
+      try {
+        kur();
+        const r = await fetch(`${SUPABASE_URL}/storage/v1/object/pdfler/${pdf.yol}`, { signal: kes.signal, headers: { apikey: SUPABASE_ANAHTAR, authorization: 'Bearer ' + session?.access_token } });
+        if (!r.ok) throw Object.assign(new Error('PDF alınamadı'), { status: r.status });
+        const boy = +r.headers.get('content-length') || 0, c = []; let n = 0;
+        for (const o = r.body.getReader(); ;) { const { done, value } = await o.read(); if (done) break; kur(); c.push(value); n += value.length; ilerle?.(n, boy); }
+        return new Blob(c, { type: 'application/pdf' });
+      } catch (e) { throw kes.signal.aborted ? Object.assign(new Error('timeout'), { kesildi: true }) : e; }
+      finally { clearTimeout(t); }
+    },
     async pdfSil(pdf) {
       await al(sb.rpc('pdf_sil', { p_pdf: pdf.id }));
       await al(sb.storage.from('pdfler').remove([pdf.yol]));

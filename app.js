@@ -16,7 +16,7 @@ function firmalar() { const m = new Map([['ESTA', 'Esta'], ['EMBAY', 'Embay']]);
 const firmaAd = f => f ? firmalar().get(anahtar(f)) ?? f : '';
 const tercih = { al: k => { try { return localStorage.getItem(k) } catch { return null } }, yaz: (k, v) => { try { localStorage.setItem(k, v) } catch {} } };
 
-let ben = null, pdfler = [], kapilar = new Map(), kuyruk = [], sonHata = '', cekildi = '', bekleyen = 0;
+let ben = null, pdfler = [], kapilar = new Map(), kuyruk = [], sonHata = '', cekildi = '', bekleyen = 0, hazir = false, inen = null;   // hazir: liste en az bir kez tam geldi
 
 /* ---------- veri ---------- */
 // Henüz gönderilmemiş işaretler sunucudaki kaydın üstünde gösterilir.
@@ -34,7 +34,7 @@ async function kuyrukOku() {
   kuyruk = c.filter(q => q && q.uid === ben.id).sort((a, b) => a.zaman < b.zaman ? -1 : 1);
 }
 
-let suren = null, tekrar = false;
+let cekTimer, suren = null, tekrar = false;
 function esitle() {
   if (suren) { tekrar = true; return suren; }
   return suren = (async () => {
@@ -50,7 +50,7 @@ async function esitleBir() {
       catch (e) {
         if (agHatasi(e)) throw e;
         if (e.code === 'KPK01') {                    // bu arada takılı olmuş: işaret geçersiz, kuyruktan çıkar
-          await kvSil('kuyruk:' + q.id); kuyruk = kuyruk.filter(x => x.id !== q.id); cekildi = '';
+          await kvSil('kuyruk:' + q.id); kuyruk = kuyruk.filter(x => x.id !== q.id);
           bildir(`${kapilar.get(q.kapi_id)?.ad ?? 'Kapı'} zaten takılı, son işaretin kaydedilmedi. Değişiklik için yöneticiye söyle.`, 8000); continue;
         }
         sonHata = 'Bazı işaretler gönderilemedi: ' + e.message; continue;
@@ -61,25 +61,26 @@ async function esitleBir() {
       await kvSil('kuyruk:' + q.id);
       kuyruk = kuyruk.filter(x => x.id !== q.id);
     }
-    // Son çekimden 10 sn geriden başla: aynı anda yazılan kayıtlar kaçmasın.
-    const sonra = depo.ortak && cekildi ? new Date(new Date(cekildi) - 10000).toISOString() : '';
-    const y = await depo.cek(sonra);
-    pdfler = y.pdfler;
-    if (!sonra) kapilar = new Map();
-    for (const k of y.kapilar) { kapilar.set(k.id, k); if (k.guncellendi > cekildi) cekildi = k.guncellendi; }
+    const y = await depo.cek({ pdfler, kapilar: [...kapilar.values()], cekildi }, a => {
+      if (cekildi) return;                           // telefonda tam liste varken yarım liste gösterme
+      pdfler = a.pdfler; kapilar = new Map(a.kapilar.map(k => [k.id, k])); inen = a; durumYaz(); tazele();
+    });
+    pdfler = y.pdfler; kapilar = new Map(y.kapilar.map(k => [k.id, k])); cekildi = y.cekildi ?? ''; inen = null; hazir = true;
     if (yonetici() && depo.ortak) bekleyen = await depo.bekleyen();
-    await kvYaz('onbellek', { pdfler, kapilar: [...kapilar.values()] });
+    await kvYaz('onbellek', { pdfler, kapilar: [...kapilar.values()], cekildi });
   } catch (e) {
     sonHata = agHatasi(e) ? 'Bağlantı yok' : e.message;
   }
   durumYaz(); tazele();
+  if (!hazir && ben) { clearTimeout(cekTimer); cekTimer = setTimeout(esitle, 4000); }      // ilk liste gelene kadar sık dene
 }
-const tamCek = () => { cekildi = ''; return esitle(); };
+// Liste tam gelmeden "PDF yok" denmez.
+const yukleniyor = () => hazir ? '' : `<p class="yukler" role="status">${inen?.toplam ? `Kapılar yükleniyor: ${inen.kapilar.length} / ${inen.toplam}` : 'Kapılar yükleniyor…'}${sonHata ? ` ${sonHata === 'Bağlantı yok' ? 'Bağlantı kesildi' : esc(sonHata)}, yeniden deneniyor.` : ''}</p>`;
 
 function durumYaz() {
   const d = $('durum'); d.hidden = !ben || !depo.ortak;
   d.className = kuyruk.length || sonHata ? 'bekliyor' : '';
-  d.textContent = kuyruk.length ? `${kuyruk.length} işaret bekliyor` : sonHata === 'Bağlantı yok' ? 'Çevrimdışı' : sonHata ? 'Hata' : 'Kayıtlı';
+  d.textContent = kuyruk.length ? `${kuyruk.length} işaret bekliyor` : !hazir ? 'Yükleniyor' : sonHata === 'Bağlantı yok' ? 'Çevrimdışı' : sonHata ? 'Hata' : 'Kayıtlı';
   d.title = sonHata;
 }
 let bilTimer;
@@ -166,7 +167,7 @@ function cubuk(l) {
 function binalarEkrani() {
   $('baslik').textContent = 'Kapı pencere kontrol';
   const l = binalar(), hepsi = [...kapilar.values()].map(hal);
-  $('ana').innerHTML = `<div class="ic"><h2>${hepsi.length ? `${say(hepsi, 'takili')} / ${hepsi.length} takılı` : 'Binalar'}</h2>
+  $('ana').innerHTML = `<div class="ic"><h2>${hepsi.length ? `${say(hepsi, 'takili')} / ${hepsi.length} takılı` : 'Binalar'}</h2>${yukleniyor()}
   ${yonetici() && bekleyen ? `<p><a class="dugme bekleyen" href="#/kullanicilar">${bekleyen} kişi yetki bekliyor</a></p>` : ''}
   ${yonetici() ? '<p><button class="dugme ana" id="yukle">PDF yükle</button></p>' : ''}
   <div class="binalar">${l.map(b => {
@@ -174,7 +175,7 @@ function binalarEkrani() {
     const tipler = Object.keys(TIP).map(t => [t, k.filter(x => x.tip === t)]).filter(x => x[1].length);
     return `<a class="bina" href="#/b/${encodeURIComponent(b)}"><b>${esc(b)}</b>${cubuk(k)}<span class="adet">${say(k, 'takili')}/${k.length}</span>
     <span class="kucuk">${tipler.map(([t, x]) => `${TIP[t]} ${say(x, 'takili')}/${x.length}`).join(' · ') || 'Kapı eklenmemiş'}${say(k, 'yok') ? ` · ${say(k, 'yok')} bilgi yok` : ''}</span></a>`;
-  }).join('') || `<p class="bos">${yonetici() ? 'Başlamak için kontrol PDF\'lerini yükle.' : 'Henüz PDF yüklenmemiş.'}</p>`}</div></div>`;
+  }).join('') || (!hazir ? '' : `<p class="bos">${yonetici() ? 'Başlamak için kontrol PDF\'lerini yükle.' : 'Henüz PDF yüklenmemiş.'}</p>`)}</div></div>`;
   if ($('yukle')) $('yukle').onclick = yuklePenceresi;
 }
 
@@ -216,14 +217,17 @@ function yuklePenceresi() {
         await kvYaz('pdf:' + x.id, x.dosya); x.bitti = true; s.textContent = 'Yüklendi · ' + x.ozet;
       } catch (h) { hata++; s.className = 'hata'; s.textContent = agHatasi(h) ? 'Bağlantı koptu, tekrar dene.' : 'Yüklenemedi: ' + h.message; }
     }
-    await tamCek();
+    await esitle();
     if (!hata) { kapat(); bildir('PDF yüklendi.'); }
     else if ($('yTamam')) $('yTamam').disabled = false;
   };
 }
-async function pdfBlob(pdf) {
+let kesildi = 0;
+async function pdfBlob(pdf, ilerle) {
   const k = 'pdf:' + pdf.id; let b = await kvAl(k);
-  if (!b) { b = await depo.pdfIndir(pdf); await kvYaz(k, b).catch(() => {}); }   // yer yoksa yine de göster
+  // Plan bu ağda kesildiyse bir süre yeniden isteme; yoksa işaretlerin gittiği bağlantı da donar.
+  if (!b && Date.now() - kesildi < 3e5) throw Object.assign(new Error('timeout'), { kesildi: true });
+  if (!b) { b = await depo.pdfIndir(pdf, ilerle).catch(e => { if (e.kesildi) kesildi = Date.now(); throw e; }); await kvYaz(k, b).catch(() => {}); }   // yer yoksa yine de göster
   return b;
 }
 
@@ -299,7 +303,7 @@ async function sayfaAc(v, yerindeKal = false) {
   if (!yerindeKal) yazi('Plan açılıyor…');
   try {
     if (g.pdf !== pid) {
-      const blob = await pdfBlob(pdf); if (G !== g || no !== g.cizim) return;
+      const blob = await pdfBlob(pdf, (n, t) => yazi(`Plan iniyor: ${(n / 1e6).toFixed(1)}${t ? ' / ' + (t / 1e6).toFixed(1) : ''} MB`)); if (G !== g || no !== g.cizim) return;
       const belge = await pdfAc(blob); if (G !== g || no !== g.cizim) return belge.loadingTask.destroy();
       g.belge?.loadingTask.destroy(); g.belge = belge; g.pdf = pid;
     }
@@ -308,7 +312,7 @@ async function sayfaAc(v, yerindeKal = false) {
     if (G !== g || no !== g.cizim) return;
     t.width = gecici.width; t.height = gecici.height; t.getContext('2d').drawImage(gecici, 0, 0); gecici.width = 0;
     yazi(g.kutular.length || grup === 'hepsi' ? '' : `Bu sayfada ${grup === 'pencere' ? 'pencere' : 'kapı'} yok.`);
-  } catch (e) { yazi(agHatasi(e) ? 'Bu plan telefonda kayıtlı değil. Bağlantı gelince açılır.' : 'Plan açılamadı: ' + e.message); }
+  } catch (e) { yazi(e.kesildi ? 'Bu internet bağlantısı planı indirmiyor. Kapıları Liste bölümünden işaretleyebilirsin.' : agHatasi(e) ? 'Bu plan telefonda kayıtlı değil. Bağlantı gelince açılır.' : 'Plan açılamadı: ' + e.message); }
 }
 // PDF'in içine basılı işaretlerden gizlenecek olanlar.
 function cizimSuzgeci(pid, sn) {
@@ -473,7 +477,7 @@ function kapiPenceresi(id) {
   });
   if ($('kSil')) $('kSil').onclick = async () => {
     if (!await onayla(`${k.ad} ve işaret geçmişi silinsin mi?`, 'Sil')) return;
-    try { await depo.kapiSil(id); await tamCek(); bildir('Silindi.'); } catch (h) { bildir('Silinemedi: ' + h.message); }
+    try { await depo.kapiSil(id); await esitle(); bildir('Silindi.'); } catch (h) { bildir('Silinemedi: ' + h.message); }
   };
 }
 
@@ -512,7 +516,7 @@ function binaMenu() {
   for (const b of document.querySelectorAll('[data-pdf]')) b.onclick = async () => {
     const p = l[b.dataset.pdf];
     if (!await onayla(`${p.ad} silinsin mi? Sahada işaretlenmemiş kapıları da silinir, işaretlenenler listede kalır.`, 'Sil')) return;
-    try { await depo.pdfSil(p); await kvSil('pdf:' + p.id); if (G) G.sayfa = null; await tamCek(); bildir('PDF silindi.'); }
+    try { await depo.pdfSil(p); await kvSil('pdf:' + p.id); if (G) G.sayfa = null; await esitle(); bildir('PDF silindi.'); }
     catch (h) { bildir('Silinemedi: ' + h.message); }
   };
 }
@@ -587,8 +591,8 @@ async function basla() {
     $('ana').innerHTML = `<div class="ic"><h2>Kaydın alındı</h2><p><b>${esc(ben.ad)}</b>, şimdi yetki bekliyorsun. Yönetici yetki verince binalar burada kendiliğinden açılır.</p><button class="dugme ana" id="yenile">Tekrar bak</button></div>`;
     $('yenile').onclick = () => basla(); clearTimeout(onayTimer); onayTimer = setTimeout(() => ben?.rol === 'bekliyor' && basla(), 20000); return;
   }
-  const o = await kvAl('onbellek'); if (o) { pdfler = o.pdfler; kapilar = new Map(o.kapilar.map(k => [k.id, k])); }
-  await kuyrukOku(); durumYaz(); yonlendir(); await tamCek();
+  const o = await kvAl('onbellek'); if (o) { pdfler = o.pdfler; kapilar = new Map(o.kapilar.map(k => [k.id, k])); cekildi = o.cekildi ?? ''; hazir = !!cekildi || !depo.ortak; }
+  await kuyrukOku(); durumYaz(); yonlendir(); await esitle();
 }
 addEventListener('hashchange', yonlendir);
 addEventListener('online', () => ben && esitle());

@@ -94,3 +94,4 @@ dialog h2{font-size:26px;margin:0}
 .suz select{min-width:120px}
 .bekleyen{display:inline-flex;align-items:center;text-decoration:none;color:inherit}
 #gFirma{margin-top:4px}
+.yukler{padding:10px 12px;border:1px solid var(--cizgi);border-radius:8px;background:var(--alan)}
