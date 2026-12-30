@@ -9,13 +9,70 @@ export const pdfAc = async blob => pdfjs.getDocument({
 }).promise;
 
 // Sayfayı en çok `enCok` piksele sığacak biçimde çizer (telefonlarda canvas sınırı var).
-export async function sayfaCiz(sayfa, tuval, enCok = 9e6) {
+export async function sayfaCiz(sayfa, tuval, enCok = 9e6, suz = null) {
   const v = sayfa.getViewport({ scale: 1 });
   const olcek = Math.min(4, Math.sqrt(enCok / (v.width * v.height)));
   const vp = sayfa.getViewport({ scale: olcek });
   tuval.width = Math.floor(vp.width); tuval.height = Math.floor(vp.height);
-  await sayfa.render({ canvas: tuval, viewport: vp }).promise;
+  const noktalar = [];
+  await sayfa.render({ canvas: tuval, viewport: vp, operationsFilter: suz && isaretSuzgeci(sayfa, v, suz, noktalar) }).promise;
+  if (suz?.tipler.has('kapi')) halkaSil(tuval, olcek, noktalar);
   return olcek;
+}
+
+// Kontrol PDF'inde çizim tek bir form nesnesidir; etiketler, noktalar ve çizgiler onun üstüne sayfaya çizilir.
+// Süzgeç yalnızca bu üstteki işaretlere bakar ve gizlenen tiplere ait olanları çizdirmez.
+// suz: { gizli: [{x,y,w,h}], acik: [{x,y,w,h}], tipler: Set } (kutular sayfa ölçüsünde, sol üstten)
+const { OPS } = pdfjs, carp = (a, b) => pdfjs.Util.transform(a, b);
+const DOLGUSUZ = new Set([OPS.stroke, OPS.closeStroke]);
+function renkTipi(renk) {
+  const m = /^#(..)(..)(..)/.exec(renk); if (!m) return null;
+  const [r, g, b] = m.slice(1).map(x => parseInt(x, 16));
+  if (g > 90 && r < 30 && b > 60 && b < g) return 'pencere';
+  if (r > 180 && g > 60 && g < 100 && b < 20) return 'buyuk';
+  if (r > 180 && g < 30 && b < 30) return 'kapi';
+  return null;
+}
+function isaretSuzgeci(sayfa, v, { gizli, acik, tipler }, noktalar) {
+  let liste = null, form = 0, m = v.transform, yazi = m, dolgu = '', cizgi = ''; const yigin = [];
+  const icinde = (k, x, y) => x > k.x - 1 && x < k.x + k.w + 2 && y > k.y - 1 && y < k.y + k.h + 1;
+  const gizle = (x, y, renk) => acik.some(k => icinde(k, x, y)) ? false : gizli.some(k => icinde(k, x, y)) || (renk && y < v.height - 44 && tipler.has(renkTipi(renk)));
+  const nokta = (t, x, y) => [t[0] * x + t[2] * y + t[4], t[1] * x + t[3] * y + t[5]];
+  return i => {
+    liste ??= [...sayfa._intentStates.values()].map(s => s.operatorList).find(l => l?.fnArray.length);   // vendor'daki pdf.js sürümüne bağlı
+    const fn = liste?.fnArray[i], a = liste?.argsArray[i];
+    if (fn === OPS.paintFormXObjectBegin) form++; else if (fn === OPS.paintFormXObjectEnd) form--;
+    if (form || !fn) return true;
+    switch (fn) {
+      case OPS.save: yigin.push([m, dolgu, cizgi]); break;
+      case OPS.restore: if (yigin.length) [m, dolgu, cizgi] = yigin.pop(); break;
+      case OPS.transform: m = carp(m, a); break;
+      case OPS.setFillRGBColor: dolgu = a[0]; break;
+      case OPS.setStrokeRGBColor: cizgi = a[0]; break;
+      case OPS.setTextMatrix: yazi = a.length === 6 ? a : a[0]; break;
+      case OPS.moveText: yazi = carp(yazi, [1, 0, 0, 1, a[0], a[1]]); break;
+      case OPS.showText: return !gizle(...nokta(m, yazi[4], yazi[5]));
+      case OPS.constructPath: {
+        const k = a[2]; if (!k) break;
+        const o = nokta(m, (k[0] + k[2]) / 2, (k[1] + k[3]) / 2), cizgili = DOLGUSUZ.has(a[0]);
+        const g = gizle(...o, cizgili ? cizgi : dolgu);
+        if (g && !cizgili && k[2] - k[0] < 7 && k[3] - k[1] < 7) noktalar.push(o);
+        return !g;
+      }
+    }
+    return true;
+  };
+}
+
+// Kapıların etrafındaki açık kırmızı daire çizim resminin içindedir; kapılar gizliyken daireyi beyaza çevirir, çizgiler kalır.
+function halkaSil(tuval, olcek, noktalar) {
+  const ctx = tuval.getContext('2d', { willReadFrequently: true }), R = Math.ceil(26 * olcek);
+  for (const [px, py] of noktalar) {
+    const x = Math.max(0, Math.round(px * olcek) - R), y = Math.max(0, Math.round(py * olcek) - R);
+    const im = ctx.getImageData(x, y, 2 * R, 2 * R), d = im.data;
+    for (let i = 0; i < d.length; i += 4) if (d[i] > 222 && d[i] - d[i + 1] > 6 && Math.abs(d[i + 1] - d[i + 2]) < 14) d[i] = d[i + 1] = d[i + 2] = Math.min(255, d[i + 1] * 1.38);
+    ctx.putImageData(im, x, y);
+  }
 }
 
 const OLCU = /^\d{3,4}×\d{3,4}$/, AD = /^(?=.*\d)[0-9A-Za-zА-Яа-яЁё][0-9A-Za-zА-Яа-яЁё.\-]{0,14}$/;

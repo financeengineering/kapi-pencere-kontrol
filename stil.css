@@ -36,6 +36,7 @@ label.kutu{display:flex;gap:10px;align-items:center;min-height:44px;font-weight:
 .sekme{display:flex;border:1px solid var(--ink);border-radius:8px;overflow:hidden;flex:none}
 .sekme button{border:0;background:#fff;min-height:44px;padding:0 14px;font-weight:600}.sekme button[aria-pressed=true]{background:var(--ink);color:#fff}
 #govde{flex:1;min-height:0;display:flex}
+#planSutun{flex:1;display:flex;flex-direction:column}
 #plan{flex:1;position:relative;overflow:hidden;background:var(--alan);touch-action:none;user-select:none;-webkit-user-select:none;cursor:grab}
 #plan.ekle{cursor:crosshair}
 #tuvalKap{position:absolute;left:0;top:0;transform-origin:0 0;background:#fff}
@@ -49,8 +50,11 @@ label.kutu{display:flex;gap:10px;align-items:center;min-height:44px;font-weight:
 .etiket small{font-size:.8em;color:#444}
 .etiket.bekler{border-style:dashed}.etiket.sec{outline:.35em solid #1f6feb}
 .kapi{--r:var(--kapi)}.pencere{--r:var(--pencere)}.buyuk{--r:var(--buyuk)}
-#planAlt{position:absolute;right:12px;bottom:calc(12px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:8px}
+#planAlt{position:absolute;right:12px;bottom:12px;display:flex;flex-direction:column;gap:8px}
 #planAlt button{width:48px;height:48px;border-radius:8px;border:1px solid var(--ink);background:#fff;font-size:24px;font-weight:600}
+#sayfaCubuk{display:flex;align-items:center;justify-content:space-between;border-top:1px solid var(--cizgi);padding:4px 12px calc(4px + env(safe-area-inset-bottom))}
+#sayfaCubuk button{width:96px;height:48px;border:1px solid var(--ink);border-radius:8px;background:#fff;font-size:30px;line-height:1;padding:0 0 4px}
+#sayfaCubuk button:disabled{opacity:.35}#kacinci{font-size:18px;font-weight:600;font-variant-numeric:tabular-nums}
 #planYazi{position:absolute;left:12px;top:12px;right:12px;padding:8px 12px;background:#fff;border:1px solid var(--ink);border-radius:8px;width:fit-content}
 #liste{flex:1;overflow:auto}
 .sira{display:grid;width:100%;grid-template-columns:34px minmax(0,1fr) auto;gap:10px;align-items:center;text-align:left;background:none;border:0;border-bottom:1px solid var(--cizgi);padding:10px 16px;min-height:56px}
@@ -77,16 +81,14 @@ dialog h2{font-size:26px;margin:0}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 /* telefon */
 @media(max-width:560px){
-  #binaSayfa>.arac{flex-wrap:wrap}#binaSayfa>.arac>select{flex:1 0 100%}#binaSayfa>.arac>.sekme{flex:1}.sekme button{flex:1}
-  .suz{flex-wrap:wrap}.suz input{flex:1 0 100%}
+  #binaSayfa>.arac{flex-wrap:wrap}#binaSayfa>.arac>select{flex:1 0 100%}#binaSayfa>.arac>.sekme{flex:1}#binaSayfa>.arac>#tipSuz{order:1;flex:1 0 100%}#tipSuz button{padding:0 8px;flex:auto}.sekme button{flex:1}
   .uclu.buyukce span{min-height:72px}
 }
-@media(max-height:480px){header{padding-top:env(safe-area-inset-top);padding-bottom:0}.arac{padding-block:4px}#planAlt{flex-direction:row}dialog{max-height:100dvh}}
+@media(max-height:480px){#sayfaCubuk{padding-block:2px}#sayfaCubuk button{height:40px}#planAlt button{height:42px;width:44px}header{padding-top:env(safe-area-inset-top);padding-bottom:0}.arac{padding-block:4px}#planAlt{flex-direction:row}dialog{max-height:100dvh}}
 /* bilgisayar */
 @media(min-width:1000px){
   .ic{max-width:1240px}.binalar{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:48px}
-  #binaSayfa .sekme{display:none}#liste{flex:0 0 400px;border-left:1px solid var(--cizgi)}
-  .suz{flex-wrap:wrap}.suz input{flex:1 0 100%}
+  #binaSayfa .sekme:not(#tipSuz){display:none}#liste{flex:0 0 400px;border-left:1px solid var(--cizgi)}
   .bina:hover,.sira:hover{background:var(--alan)}
 }
 .suz select{min-width:120px}

@@ -210,6 +210,10 @@ async function pdfBlob(pdf) {
 /* ---------- bina: plan ve liste ---------- */
 const genis = matchMedia('(min-width:1000px)');
 genis.addEventListener('change', () => { if (G) binaTazele(); });
+// Planda ve listede gösterilen tipler.
+const GRUP = { hepsi: { ad: 'Hepsi', tip: ['kapi', 'buyuk', 'pencere'] }, kapi: { ad: 'Kapı ve büyük kapı', tip: ['kapi', 'buyuk'] }, pencere: { ad: 'Pencere', tip: ['pencere'] } };
+let grup = 'hepsi';
+const gorunen = k => GRUP[grup].tip.includes(k.tip);
 let G = null;   // açık binanın görünümü
 function binaEkrani(bina, gorunum) {
   if (G?.bina === bina && $('binaSayfa')) { G.gorunum = gorunum; return binaTazele(); }
@@ -218,13 +222,22 @@ function binaEkrani(bina, gorunum) {
   $('baslik').textContent = bina + ' binası';
   $('ana').innerHTML = `<div id="binaSayfa"><div class="arac"><select id="sayfaSec" aria-label="Kat veya cephe"></select>
   <div class="sekme"><button type="button" id="sPlan">Plan</button><button type="button" id="sListe">Liste</button></div>
+  <div class="sekme" id="tipSuz" role="group" aria-label="Gösterilecekler">${Object.entries(GRUP).map(([k, g]) => `<button type="button" data-grup="${k}">${g.ad}</button>`).join('')}</div>
   ${yonetici() ? '<button type="button" class="dugme" id="binaMenu" aria-label="Bina işlemleri">⋯</button>' : ''}</div>
-  <div id="govde"><div id="plan"><div id="tuvalKap"><canvas id="tuval"></canvas><div id="etiketler"></div></div><p id="planYazi" hidden></p>
+  <div id="govde"><div id="planSutun"><div id="plan"><div id="tuvalKap"><canvas id="tuval"></canvas><div id="etiketler"></div></div><p id="planYazi" hidden></p>
   <div id="planAlt"><button type="button" id="buyut" aria-label="Yakınlaştır">+</button><button type="button" id="kucult" aria-label="Uzaklaştır">−</button><button type="button" id="sigdir" aria-label="Sığdır">⤢</button></div></div>
+  <nav id="sayfaCubuk" aria-label="Sayfalar"><button type="button" id="onceki" aria-label="Önceki sayfa">‹</button><span id="kacinci" aria-live="polite"></span><button type="button" id="sonraki" aria-label="Sonraki sayfa">›</button></nav></div>
   <div id="liste" hidden></div></div></div>`;
   $('sPlan').onclick = () => location.hash = '#/b/' + encodeURIComponent(bina);
   $('sListe').onclick = () => location.hash = '#/b/' + encodeURIComponent(bina) + '/liste';
-  $('sayfaSec').onchange = e => { tercih.yaz('sayfa:' + bina, e.target.value); G.odak = null; sayfaAc(e.target.value); };
+  $('tipSuz').onclick = e => {
+    const g = e.target.closest('[data-grup]')?.dataset.grup; if (!g || g === grup) return;
+    grup = g; G.odak = null; binaTazele(); if (G.sayfa) sayfaAc(G.sayfa, true);
+  };
+  const sayfayaGec = v => { tercih.yaz('sayfa:' + bina, v); G.odak = null; sayfaAc(v); };
+  $('sayfaSec').onchange = e => sayfayaGec(e.target.value);
+  const atla = n => { const o = $('sayfaSec').options[$('sayfaSec').selectedIndex + n]; if (o) sayfayaGec(o.value); };
+  $('onceki').onclick = () => atla(-1); $('sonraki').onclick = () => atla(1);
   $('buyut').onclick = () => yakinlas(1.5); $('kucult').onclick = () => yakinlas(1 / 1.5); $('sigdir').onclick = sigdir;
   if ($('binaMenu')) $('binaMenu').onclick = binaMenu;
   planDokun(); binaTazele();
@@ -233,31 +246,37 @@ const sayfaAdi = (p, s) => (pdfler.filter(x => x.bina === p.bina).length > 1 ? p
 function binaTazele() {
   // Geniş ekranda plan ve liste yan yana, telefonda sekmeyle.
   const yanYana = genis.matches, plan = yanYana || G.gorunum === 'plan';
-  $('plan').hidden = $('sayfaSec').hidden = !plan; $('liste').hidden = plan && !yanYana;
+  $('planSutun').hidden = $('sayfaSec').hidden = !plan; $('liste').hidden = plan && !yanYana;
   $('sPlan').setAttribute('aria-pressed', plan); $('sListe').setAttribute('aria-pressed', !plan);
+  for (const b of $('tipSuz').children) b.setAttribute('aria-pressed', b.dataset.grup === grup);
   if (!$('liste').hidden) listeCiz();
   if (!plan) return;
-  const k = binaKapilari(G.bina), sec = $('sayfaSec');
+  const k = binaKapilari(G.bina).filter(gorunen), sec = $('sayfaSec');
   const l = pdfler.filter(p => p.bina === G.bina).flatMap(p => p.sayfalar.map(s => {
     const b = k.filter(x => x.yerler.some(y => y.pdf === p.id && y.sayfa === s.no));
     return { v: p.id + ':' + s.no, n: b.length, ad: sayfaAdi(p, s) + (b.length ? ` (${say(b, 'takili')}/${b.length})` : '') };
   }));
   const html = l.map(o => `<option value="${esc(o.v)}">${esc(o.ad)}</option>`).join('');
   if (sec.dataset.h !== html) { sec.innerHTML = html; sec.dataset.h = html; }
-  if (!l.length) { $('planYazi').hidden = false; $('planYazi').textContent = 'Bu binada PDF yok.'; return; }
+  if (!l.length) { kacinciYaz(); $('planYazi').hidden = false; $('planYazi').textContent = 'Bu binada PDF yok.'; return; }
   const ister = G.sayfa ?? tercih.al('sayfa:' + G.bina);
   const v = l.some(o => o.v === ister) ? ister : (l.find(o => o.n) ?? l[0]).v;
-  sec.value = v;
+  sec.value = v; kacinciYaz();
   if (G.sayfa !== v) sayfaAc(v); else etiketCiz();
 }
-async function sayfaAc(v) {
-  const g = G, no = ++g.cizim; g.sayfa = v; $('sayfaSec').value = v;
+function kacinciYaz() {
+  const s = $('sayfaSec'), i = s.selectedIndex, n = s.options.length;
+  $('sayfaCubuk').hidden = !n; $('kacinci').textContent = `${i + 1} / ${n}`;
+  $('onceki').disabled = i <= 0; $('sonraki').disabled = i >= n - 1;
+}
+async function sayfaAc(v, yerindeKal = false) {
+  const g = G, no = ++g.cizim; g.sayfa = v; $('sayfaSec').value = v; kacinciYaz();
   const [pid, sn] = v.split(':'), pdf = pdfler.find(p => p.id === pid), s = pdf.sayfalar.find(x => x.no === +sn);
   const kap = $('tuvalKap'); kap.style.width = s.w + 'px'; kap.style.height = s.h + 'px'; g.w = s.w; g.h = s.h;
-  const t = $('tuval'); t.width = t.width; etiketCiz();
-  if (g.odak) odakla(g.odak); else ilkGorunum();
+  const t = $('tuval'); if (!yerindeKal) t.width = t.width; etiketCiz();
+  if (yerindeKal) ; else if (g.odak) odakla(g.odak); else ilkGorunum();
   const yazi = m => { if (G === g && no === g.cizim) { $('planYazi').hidden = !m; $('planYazi').textContent = m; } };
-  yazi('Plan açılıyor…');
+  if (!yerindeKal) yazi('Plan açılıyor…');
   try {
     if (g.pdf !== pid) {
       const blob = await pdfBlob(pdf); if (G !== g || no !== g.cizim) return;
@@ -265,16 +284,22 @@ async function sayfaAc(v) {
       g.belge?.loadingTask.destroy(); g.belge = belge; g.pdf = pid;
     }
     const sayfa = await g.belge.getPage(+sn), gecici = document.createElement('canvas');
-    await sayfaCiz(sayfa, gecici); sayfa.cleanup();
+    await sayfaCiz(sayfa, gecici, 9e6, cizimSuzgeci(pid, +sn)); sayfa.cleanup();
     if (G !== g || no !== g.cizim) return;
     t.width = gecici.width; t.height = gecici.height; t.getContext('2d').drawImage(gecici, 0, 0); gecici.width = 0;
-    yazi('');
+    yazi(g.kutular.length || grup === 'hepsi' ? '' : `Bu sayfada ${grup === 'pencere' ? 'pencere' : 'kapı'} yok.`);
   } catch (e) { yazi(agHatasi(e) ? 'Bu plan telefonda kayıtlı değil. Bağlantı gelince açılır.' : 'Plan açılamadı: ' + e.message); }
+}
+// PDF'in içine basılı işaretlerden gizlenecek olanlar.
+function cizimSuzgeci(pid, sn) {
+  if (grup === 'hepsi') return null;
+  const b = [...kapilar.values()].filter(k => k.bina === G.bina).flatMap(k => k.yerler.filter(y => y.pdf === pid && y.sayfa === sn).map(y => ({ k, y })));
+  return { acik: b.filter(x => gorunen(x.k)).map(x => x.y), gizli: b.filter(x => !gorunen(x.k)).map(x => x.y), tipler: new Set(GRUP.hepsi.tip.filter(t => !GRUP[grup].tip.includes(t))) };
 }
 function etiketCiz() {
   if (!G.sayfa) return;
   const [pid, sn] = G.sayfa.split(':');
-  G.kutular = binaKapilari(G.bina).flatMap(k => k.yerler.filter(y => y.pdf === pid && y.sayfa === +sn).map(y => ({ k, y })));
+  G.kutular = binaKapilari(G.bina).filter(gorunen).flatMap(k => k.yerler.filter(y => y.pdf === pid && y.sayfa === +sn).map(y => ({ k, y })));
   $('etiketler').innerHTML = G.kutular.map(({ k, y }, i) => `<button type="button" data-i="${i}" class="etiket ${esc(k.tip)} ${esc(k.durum)}${k.bekler ? ' bekler' : ''}${G.sec === k.id || G.odak === k.id ? ' sec' : ''}"
    aria-label="${esc(`${TIP[k.tip]} ${k.ad}, ${DURUM[k.durum][1]}${k.firma ? ', ' + firmaAd(k.firma) : ''}`)}" style="left:${+y.x}px;top:${+y.y}px;width:${+y.w}px;height:${+y.h}px;font-size:${Math.min(y.h * .4, (y.w - y.h * .75) / (k.ad.length * .62 + .9)).toFixed(2)}px"><span>${esc(k.ad)}${k.durum === 'takili' && k.firma ? `<i>${esc(firmaAd(k.firma))}</i>` : ''}</span><em>${DURUM[k.durum][0]}</em><small>${esc(k.tedarik)}</small></button>`).join('');
 }
@@ -359,16 +384,15 @@ function planaGit(k) {
 function listeCiz() {
   const e = $('liste');
   if (!e.firstChild) {
-    e.innerHTML = `<div class="arac suz"><input id="ara" type="search" placeholder="Numara ara" aria-label="Numara ara"><select id="sDurum" aria-label="Duruma göre süz"><option value="">Hepsi</option>${Object.entries(DURUM).map(([k, v]) => `<option value="${k}">${v[1]}</option>`).join('')}</select>
-    <select id="sTip" aria-label="Tipe göre süz"><option value="">Her tip</option>${Object.entries(TIP).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></div><div id="siralar"></div>`;
-    $('ara').oninput = $('sDurum').onchange = $('sTip').onchange = listeCiz;
+    e.innerHTML = `<div class="arac suz"><input id="ara" type="search" placeholder="Numara ara" aria-label="Numara ara"><select id="sDurum" aria-label="Duruma göre süz"><option value="">Hepsi</option>${Object.entries(DURUM).map(([k, v]) => `<option value="${k}">${v[1]}</option>`).join('')}</select></div><div id="siralar"></div>`;
+    $('ara').oninput = $('sDurum').onchange = listeCiz;
     $('siralar').onclick = o => { const b = o.target.closest('[data-id]'); if (!b) return;
       if (genis.matches) planaGit(kapilar.get(b.dataset.id));
       kapiPenceresi(b.dataset.id);
     };
   }
-  const a = $('ara').value.trim().toLocaleLowerCase('tr'), d = $('sDurum').value, t = $('sTip').value;
-  const l = binaKapilari(G.bina).filter(k => (!d || k.durum === d) && (!t || k.tip === t) && k.ad.toLocaleLowerCase('tr').includes(a));
+  const a = $('ara').value.trim().toLocaleLowerCase('tr'), d = $('sDurum').value;
+  const l = binaKapilari(G.bina).filter(k => (!d || k.durum === d) && gorunen(k) && k.ad.toLocaleLowerCase('tr').includes(a));
   $('siralar').innerHTML = l.map(k => `<button type="button" class="sira" data-id="${esc(k.id)}"><em class="${esc(k.durum)}" aria-label="${DURUM[k.durum][1]}">${DURUM[k.durum][0]}</em>
    <span><b>${esc(k.ad)}</b> <span class="kucuk">${TIP[k.tip]} · ${esc(k.olcu)}</span>${k.montajci ? `<br><span class="kucuk">${esc(k.montajci)} · ${gun(k.montaj_tarihi)}</span>` : ''}${k.notu ? `<br><span class="kucuk">${esc(k.notu)}</span>` : ''}</span><span class="kucuk">${esc(k.bekler ? 'bekliyor' : firmaAd(k.firma))}</span></button>`).join('') || '<p class="bos">Eşleşen kapı yok.</p>';
 }
