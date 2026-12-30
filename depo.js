@@ -23,7 +23,9 @@ export const agHatasi = e => !navigator.onLine ||
 
 /* ---- Supabase ---- */
 function supabaseDepo() {
-  const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANAHTAR);
+  const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANAHTAR, { global: {
+    // Zayıf bağlantıda yanıtsız kalan giriş isteği ekranı kilitlemesin
+    fetch: (u, o) => fetch(u, String(u?.url ?? u).includes('/auth/v1/') && !o?.signal ? { ...o, signal: AbortSignal.timeout(20000) } : o) } });
   const al = async sorgu => {
     const { data, error, status } = await sorgu;
     if (error) throw Object.assign(new Error(error.message), { status: status || error.status || 0, code: error.code });
@@ -46,7 +48,7 @@ function supabaseDepo() {
         return !navigator.onLine || (error && agHatasi(error)) ? (await kvAl('ben')) ?? null : null;
       }
       try {
-        const k = await al(sb.from('kullanicilar').select('id,ad,firma,eposta,rol').eq('id', session.user.id).maybeSingle());
+        const k = await al(sb.from('kullanicilar').select('id,ad,firma,eposta,rol').eq('id', session.user.id).abortSignal(AbortSignal.timeout(8000)).maybeSingle());
         if (!k) return { id: session.user.id, ad: session.user.email, rol: 'bekliyor' };
         await kvYaz('ben', k);
         return k;

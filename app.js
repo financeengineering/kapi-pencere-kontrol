@@ -121,7 +121,7 @@ function girisEkrani(tur = 'kaydol') {
   if (tur === 'kaydol') for (const r of f.gFirmaSec) r.onchange = () => { const b = f.gFirmaSec.value === ''; $('gFirma').hidden = !b; $('gFirma').required = b; if (b) $('gFirma').focus(); };
   f.onsubmit = async e => {
     e.preventDefault();
-    const d = e.submitter ?? f.querySelector('.ana'); d.disabled = true; $('gHata').textContent = '';
+    const d = e.submitter ?? f.querySelector('.ana'); d.disabled = true; $('gHata').textContent = ''; d.textContent = 'Gönderiliyor…';
     try {
       if (tur === 'kaydol') {
         const ad = $('gAd').value.trim(), firma = f.gFirmaSec.value || $('gFirma').value.trim();
@@ -135,8 +135,8 @@ function girisEkrani(tur = 'kaydol') {
     } catch (h) {
       $('gHata').textContent = /invalid login/i.test(h.message) ? 'E-posta veya şifre yanlış.' : /already registered/i.test(h.message) ? 'Bu e-posta zaten kayıtlı.'
         : h.code === 'anonymous_provider_disabled' ? 'E-postasız kayıt henüz açılmadı. Yöneticiye haber ver.' : h.status === 429 ? 'Çok fazla deneme oldu. Biraz sonra tekrar dene.'
-        : agHatasi(h) ? 'Bağlantı kurulamadı.' : h.message;
-      d.disabled = false;
+        : agHatasi(h) ? 'Bağlantı kurulamadı. Tekrar dene.' : h.message;
+      d.disabled = false; d.textContent = dugme;
     }
   };
 }
@@ -576,11 +576,15 @@ function tazele() {
 }
 let onayTimer;
 async function basla() {
-  try { ben = await depo.oturum(); } catch (e) { $('ana').innerHTML = `<p class="bos">Açılamadı: ${esc(e.message)}</p>`; return; }
+  clearTimeout(onayTimer);
+  try { ben = await depo.oturum(); } catch (e) {
+    $('ana').innerHTML = `<div class="ic"><h2>Bağlantı zayıf</h2><p>${agHatasi(e) ? 'Kaydın duruyor. Kendiliğinden yeniden deneniyor.' : 'Açılamadı: ' + esc(e.message)}</p><button class="dugme ana" id="yenile">Tekrar dene</button></div>`;
+    $('yenile').onclick = () => basla(); clearTimeout(onayTimer); onayTimer = setTimeout(basla, 5000); return;
+  }
   $('deneme').hidden = depo.ortak; $('menuDugme').hidden = !ben;
   if (!ben) return girisEkrani();
   if (ben.rol === 'bekliyor') {
-    $('ana').innerHTML = '<div class="ic"><h2>Yetki bekleniyor</h2><p>Kaydın alındı. Yönetici yetki verince binalar burada kendiliğinden açılır.</p><button class="dugme ana" id="yenile">Tekrar bak</button></div>';
+    $('ana').innerHTML = `<div class="ic"><h2>Kaydın alındı</h2><p><b>${esc(ben.ad)}</b>, şimdi yetki bekliyorsun. Yönetici yetki verince binalar burada kendiliğinden açılır.</p><button class="dugme ana" id="yenile">Tekrar bak</button></div>`;
     $('yenile').onclick = () => basla(); clearTimeout(onayTimer); onayTimer = setTimeout(() => ben?.rol === 'bekliyor' && basla(), 20000); return;
   }
   const o = await kvAl('onbellek'); if (o) { pdfler = o.pdfler; kapilar = new Map(o.kapilar.map(k => [k.id, k])); }
