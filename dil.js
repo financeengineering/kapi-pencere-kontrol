@@ -52,6 +52,9 @@ const RU = {
   'Takılı kapıyı yalnızca yönetici değiştirebilir.': 'Установленную позицию может изменить только администратор.', 'Takılı olarak kaydettikten sonra yalnızca yönetici değiştirebilir.': 'После сохранения как «Установлено» изменить сможет только администратор.',
   'Kaydet': 'Сохранить', 'Geçmiş ve yerler': 'История и расположение', 'Kapıyı sil': 'Удалить позицию', 'Ad soyad ve firma boş olamaz.': 'Имя и компания обязательны.', 'Kaydedilemedi: {0}': 'Не сохранено: {0}',
   'Montaj: {0}': 'Монтаж: {0}', 'Kayıt yok.': 'Записей нет.', 'Geçmiş için bağlantı gerekli.': 'Для истории нужна связь.', '{0} ve işaret geçmişi silinsin mi?': 'Удалить {0} и историю отметок?', 'Sil': 'Удалить', 'Silindi.': 'Удалено.', 'Silinemedi: {0}': 'Не удалено: {0}',
+  // yorumlar
+  'Montaj Esta': 'Монтаж Esta', 'yorum var': 'есть комментарий', 'Yorumlar': 'Комментарии', 'Yorum yaz': 'Написать комментарий', 'Yorumu gönder': 'Отправить комментарий', 'Henüz yorum yok.': 'Комментариев пока нет.',
+  'Yorumları görmek için bağlantı gerekli.': 'Для просмотра комментариев нужна связь.', 'Yorum kaydedildi.': 'Комментарий сохранён.', 'tamamlandı': 'выполнено', 'Tamamlandı': 'Выполнено', 'Bekleyen yorum yok.': 'Нет открытых комментариев.', 'Tamamlananlar': 'Выполненные',
   // yönetici
   'Kapı ekle': 'Добавить позицию', 'Numara': 'Номер', 'Bu numara binada varsa yeni kapı açılmaz, bu yer ona eklenir.': 'Если такой номер в здании уже есть, новая позиция не создаётся, а это место добавляется к ней.', 'Tip': 'Тип', 'Ölçü, mm': 'Размер, мм', 'Tedarik': 'Поставка', 'Belirsiz': 'Не указано', 'Ekle': 'Добавить',
   '{0} eklendi.': '{0}: добавлено.', 'Kapı eklemek için bağlantı gerekli.': 'Для добавления нужна связь.', 'Kapı eklemeyi bitir': 'Закончить добавление', 'Planda kapı ekle': 'Добавить позицию на плане', 'Bu binanın Excel\'ini indir': 'Скачать Excel по зданию', 'PDF\'i sil: {0}': 'Удалить PDF: {0}',

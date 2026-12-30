@@ -14,6 +14,8 @@ const bugun = () => { const n = new Date(); return [n.getFullYear(), String(n.ge
 // Önerilecek firmalar: bilinen ikisi ve daha önce girilenler; büyük/küçük harf farkı ayrı firma sayılmaz.
 const anahtar = f => f.trim().toLocaleUpperCase('tr');
 function firmalar() { const m = new Map([['ESTA', 'Esta'], ['EMBAY', 'Embay']]); for (const k of kapilar.values()) { const f = hal(k).firma; if (f && !m.has(anahtar(f))) m.set(anahtar(f), f.trim()); } return m; }
+// Planda ve listede yalnızca Esta'nın montajı yazılır; diğer firmalar kapının kendi penceresinde görünür.
+const estaMontaj = k => k.durum === 'takili' && anahtar(k.firma ?? '') === 'ESTA' ? '✓ ' + t('Montaj Esta') : '';
 const firmaAd = f => f ? firmalar().get(anahtar(f)) ?? f : '';
 const tercih = { al: k => { try { return localStorage.getItem(k) } catch { return null } }, yaz: (k, v) => { try { localStorage.setItem(k, v) } catch {} } };
 
@@ -29,7 +31,8 @@ tarihYaz(); setInterval(tarihYaz, 30000);
 /* ---------- veri ---------- */
 // Henüz gönderilmemiş işaretler sunucudaki kaydın üstünde gösterilir.
 function hal(k) {
-  const b = kuyruk.filter(q => q.kapi_id === k.id).at(-1);
+  const bu = kuyruk.filter(q => q.kapi_id === k.id), b = bu.filter(q => q.tur !== 'yorum').at(-1), y = bu.filter(q => q.tur === 'yorum').length;
+  if (y) k = { ...k, yorum: (k.yorum ?? 0) + y, bekler: true };
   return b ? { ...k, durum: b.durum, firma: b.firma, montajci: b.montajci, montaj_tarihi: b.montaj_tarihi, notu: b.notu, isaretleyen: ben.ad, isaret_zamani: b.zaman, bekler: true } : k;
 }
 const binaKapilari = bina => [...kapilar.values()].filter(k => k.bina === bina).map(hal).sort((a, b) => sirala(a.ad, b.ad));
@@ -59,7 +62,7 @@ async function esitleBir() {
     }
     await kuyrukOku();
     for (const q of [...kuyruk]) {
-      try { await depo.isaretGonder(q); }
+      try { await (q.tur === 'yorum' ? depo.yorumGonder(q) : depo.isaretGonder(q)); }
       catch (e) {
         if (agHatasi(e)) throw e;
         if (e.code === 'KPK01') {                    // bu arada takılı olmuş: işaret geçersiz, kuyruktan çıkar
@@ -70,7 +73,8 @@ async function esitleBir() {
       }
       // Sunucudaki kayıt hemen güncellensin ki kuyruktan çıkınca eski durum görünmesin.
       const k = kapilar.get(q.kapi_id);
-      if (k && (!k.isaret_zamani || k.isaret_zamani <= q.zaman)) Object.assign(k, { durum: q.durum, firma: q.firma, montajci: q.montajci, montaj_tarihi: q.montaj_tarihi, notu: q.notu, isaretleyen: ben.ad, isaret_zamani: q.zaman });
+      if (q.tur === 'yorum') { if (k) k.yorum = (k.yorum ?? 0) + 1; }
+      else if (k && (!k.isaret_zamani || k.isaret_zamani <= q.zaman)) Object.assign(k, { durum: q.durum, firma: q.firma, montajci: q.montajci, montaj_tarihi: q.montaj_tarihi, notu: q.notu, isaretleyen: ben.ad, isaret_zamani: q.zaman });
       await kvSil('kuyruk:' + q.id);
       kuyruk = kuyruk.filter(x => x.id !== q.id);
     }
@@ -191,7 +195,7 @@ function cubuk(l) {
 function binalarEkrani() {
   $('baslik').textContent = t('Kapı pencere kontrol');
   const l = binalar(), hepsi = [...kapilar.values()].map(hal);
-  $('ana').innerHTML = `<div class="ic"><h2>${hepsi.length ? t('{0} / {1} takılı', say(hepsi, 'takili'), hepsi.length) : t('Binalar')}</h2>
+  $('ana').innerHTML = `<div class="ic">${anaSekme()}<h2>${hepsi.length ? t('{0} / {1} takılı', say(hepsi, 'takili'), hepsi.length) : t('Binalar')}</h2>
   ${yonetici() && bekleyen ? `<p><a class="dugme bekleyen" href="#/kullanicilar">${t('{0} kişi yetki bekliyor', bekleyen)}</a></p>` : ''}
   ${yonetici() ? `<p><button class="dugme ana" id="yukle">${t('PDF yükle')}</button></p>` : ''}
   <div class="binalar">${l.map(b => {
@@ -289,6 +293,7 @@ function binaEkrani(bina, gorunum) {
   $('buyut').onclick = () => yakinlas(1.5); $('kucult').onclick = () => yakinlas(1 / 1.5); $('sigdir').onclick = sigdir;
   if ($('binaMenu')) $('binaMenu').onclick = binaMenu;
   planDokun(); binaTazele();
+  if (acilacak) { const k = kapilar.get(acilacak); acilacak = null; if (k) { planaGit(k); kapiPenceresi(k.id); } }
 }
 const sayfaAdi = (p, s) => (pdfler.filter(x => x.bina === p.bina).length > 1 ? p.ad.replace(/\.pdf$/i, '') + ' · ' : '') + sayfaBasligi(s.baslik);
 function binaTazele() {
@@ -350,7 +355,7 @@ function etiketCiz() {
   const [pid, sn] = G.sayfa.split(':');
   G.kutular = binaKapilari(G.bina).filter(gorunen).flatMap(k => k.yerler.filter(y => y.pdf === pid && y.sayfa === +sn).map(y => ({ k, y })));
   $('etiketler').innerHTML = G.kutular.map(({ k, y }, i) => `<button type="button" data-i="${i}" class="etiket ${esc(k.tip)} ${esc(k.durum)}${k.bekler ? ' bekler' : ''}${G.sec === k.id || G.odak === k.id ? ' sec' : ''}"
-   aria-label="${esc(`${TIP[k.tip]} ${k.ad}, ${DURUM[k.durum][1]}${k.firma ? ', ' + firmaAd(k.firma) : ''}`)}" style="left:${+y.x}px;top:${+y.y}px;width:${+y.w}px;height:${+y.h}px;font-size:${Math.min(y.h * .4, (y.w - y.h * .75) / (k.ad.length * .62 + .9)).toFixed(2)}px"><span>${esc(k.ad)}${k.durum === 'takili' && k.firma ? `<i>${esc(firmaAd(k.firma))}</i>` : ''}</span><em>${DURUM[k.durum][0]}</em><small>${esc(k.tedarik)}</small></button>`).join('');
+   aria-label="${esc(`${TIP[k.tip]} ${k.ad}, ${DURUM[k.durum][1]}${estaMontaj(k) ? ', ' + t('Montaj Esta') : ''}${k.yorum ? ', ' + t('yorum var') : ''}`)}" style="left:${+y.x}px;top:${+y.y}px;width:${+y.w}px;height:${+y.h}px;font-size:${Math.min(y.h * .4, (y.w - y.h * .75) / (k.ad.length * .62 + .9)).toFixed(2)}px"><span>${esc(k.ad)}${estaMontaj(k) ? `<i>${estaMontaj(k)}</i>` : ''}</span><em>${DURUM[k.durum][0]}</em><small>${esc(k.tedarik)}</small>${k.yorum ? '<u>!</u>' : ''}</button>`).join('');
 }
 const uygula = () => { $('tuvalKap').style.transform = `translate(${G.x}px,${G.y}px) scale(${G.z})`; };
 function sinirla() {
@@ -443,7 +448,7 @@ function listeCiz() {
   const a = $('ara').value.trim().toLocaleLowerCase('tr'), d = $('sDurum').value;
   const l = binaKapilari(G.bina).filter(k => (!d || k.durum === d) && gorunen(k) && k.ad.toLocaleLowerCase('tr').includes(a));
   $('siralar').innerHTML = l.map(k => `<button type="button" class="sira" data-id="${esc(k.id)}"><em class="${esc(k.durum)}" aria-label="${DURUM[k.durum][1]}">${DURUM[k.durum][0]}</em>
-   <span><b>${esc(k.ad)}</b> <span class="kucuk">${TIP[k.tip]} · ${esc(k.olcu)}</span>${k.montajci ? `<br><span class="kucuk">${esc(k.montajci)} · ${gun(k.montaj_tarihi)}</span>` : ''}${k.notu ? `<br><span class="kucuk">${esc(k.notu)}</span>` : ''}</span><span class="kucuk">${esc(k.bekler ? t('bekliyor') : firmaAd(k.firma))}</span></button>`).join('') || `<p class="bos">${t('Eşleşen kapı yok.')}</p>`;
+   <span><b>${esc(k.ad)}</b>${k.yorum ? ` <u class="unlem" role="img" aria-label="${t('yorum var')}">!</u>` : ''} <span class="kucuk">${TIP[k.tip]} · ${esc(k.olcu)}</span>${k.montajci || k.montaj_tarihi ? `<br><span class="kucuk">${[esc(k.montajci), gun(k.montaj_tarihi)].filter(Boolean).join(' · ')}</span>` : ''}${k.notu ? `<br><span class="kucuk">${esc(k.notu)}</span>` : ''}</span><span class="kucuk">${esc(k.bekler ? t('bekliyor') : estaMontaj(k))}</span></button>`).join('') || `<p class="bos">${t('Eşleşen kapı yok.')}</p>`;
 }
 
 /* ---------- işaretleme ---------- */
@@ -460,12 +465,13 @@ function kapiPenceresi(id) {
   <label for="kNot">${t('Not')}</label><textarea id="kNot" rows="2" maxlength="1000">${esc(k.notu)}</textarea>
   <p class="kucuk">${k.isaret_zamani ? t('Son işaret: {0}, {1}', esc(k.isaretleyen), tarih(k.isaret_zamani)) + (k.bekler ? ' ' + t('(gönderilmeyi bekliyor)') : '') : t('Uygulamada henüz işaretlenmedi. Görünen durum PDF\'ten geliyor.')}</p>
   ${izleyici() ? `<p><b>${t('Yalnızca görüntüleme yetkin var.')}</b></p>` : kilitli ? `<p><b>${t('Takılı kapıyı yalnızca yönetici değiştirebilir.')}</b></p>` : `<p id="kUyari" class="kucuk" hidden>${t('Takılı olarak kaydettikten sonra yalnızca yönetici değiştirebilir.')}</p>`}
+  ${k.durum === 'takili' || k.yorum ? `<section id="kYorum"><h3>${t('Yorumlar')}</h3><div id="kYorumlar"></div>${izleyici() ? '' : `<label for="kYeni">${t('Yorum yaz')}</label><textarea id="kYeni" rows="2" maxlength="1000"></textarea><button type="button" class="dugme" id="kGonder">${t('Yorumu gönder')}</button>`}</section>` : ''}
   <div class="alt sabit"><button type="button" class="dugme" data-kapat>${t('Kapat')}</button>${kilitli ? '' : `<button class="dugme ana">${t('Kaydet')}</button>`}</div>
   <details id="kGecmis"><summary class="kucuk" style="padding:12px 0">${t('Geçmiş ve yerler')}</summary><div id="kGec" class="kucuk"></div>
   <div class="satir">${yerler.map((y, i) => `<button type="button" class="dugme" data-yer="${i}">${esc(y.ad)}</button>`).join('')}${yonetici() ? `<button type="button" class="dugme tehlike" id="kSil">${t('Kapıyı sil')}</button>` : ''}</div></details></form>`);
   const f = $('kf').elements;
   // Ad ve firma bir kez yazılır, sonraki kapılarda hazır gelir. Tarih boşsa bugün.
-  $('kKisi').value = k.montajci || tercih.al('montajci') || (depo.ortak ? ben.ad : '');
+  $('kKisi').value = k.montajci || (k.durum === 'takili' && k.firma ? '' : tercih.al('montajci') || (depo.ortak ? ben.ad : ''));
   $('kTarih').value = k.montaj_tarihi || bugun();
   const firmaKoy = v => { for (const r of f.firmaSec) r.checked = !!v && (r.value === v || (!r.value && v !== 'Esta' && v !== 'Embay')); $('kFirma').value = v; };
   firmaKoy(firmaAd(k.firma || (kilitli ? '' : tercih.al('firma') || ben.firma) || ''));
@@ -473,8 +479,8 @@ function kapiPenceresi(id) {
     const baska = f.firmaSec.value === '' && [...f.firmaSec].some(r => r.checked); if (baska && ['Esta', 'Embay'].includes($('kFirma').value)) $('kFirma').value = ''; $('kFirma').hidden = !baska; $('kFirma').required = tk && baska; if ($('kUyari')) $('kUyari').hidden = !tk || yonetici(); };
   if (kilitli) {
     $('kKisi').value = k.montajci; $('kTarih').value = k.montaj_tarihi || ''; 
-    for (const i of f) if (i.matches('input,textarea')) i.disabled = true;
-    $('kMontaj').hidden = !k.montajci; $('kFirma').hidden = !k.firma || ['Esta', 'Embay'].includes(firmaAd(k.firma));
+    for (const i of f) if (i.matches('input,textarea') && i.id !== 'kYeni') i.disabled = true;
+    $('kMontaj').hidden = !k.montajci && !k.firma; $('kKisi').hidden = $('kf').querySelector('[for=kKisi]').hidden = !k.montajci; $('kFirma').hidden = !k.firma || ['Esta', 'Embay'].includes(firmaAd(k.firma));
   } else { $('kf').addEventListener('change', goster); goster(); }
   p.addEventListener('close', () => { if (G) { G.sec = null; if ($('etiketler') && !$('plan').hidden) etiketCiz(); } }, { once: true });
   $('kf').onsubmit = async e => {
@@ -489,9 +495,30 @@ function kapiPenceresi(id) {
     try { await kvYaz('kuyruk:' + q.id, q); } catch (h) { return bildir(t('Kaydedilemedi: {0}', t(h.message))); }
     kuyruk.push(q); kapat(); bildir(`${k.ad}: ${DURUM[durum][1]}`); durumYaz(); tazele(); esitle();
   };
+  if ($('kYorum')) {
+    let gelen = null;                                  // null: iniyor, false: bağlantı yok
+    const bekleyenler = () => kuyruk.filter(q => q.tur === 'yorum' && q.kapi_id === id).reverse().map(q => ({ ...q, kullanici_ad: ben.ad, bekler: true }));
+    const ciz = () => {
+      if (!$('kYorumlar')) return;
+      const b = bekleyenler(), l = [...b, ...(gelen || []).filter(y => !b.some(x => x.id === y.id))];
+      $('kYorumlar').innerHTML = l.map(yorumHtml).join('') || (gelen ? `<p class="kucuk">${t('Henüz yorum yok.')}</p>` : '');
+      if (!gelen) $('kYorumlar').insertAdjacentHTML('beforeend', `<p class="kucuk">${gelen === null ? t('Yükleniyor…') : t('Yorumları görmek için bağlantı gerekli.')}</p>`);
+    };
+    const getir = async () => { try { gelen = await depo.yorumlar(id); } catch { gelen ||= false; } ciz(); };
+    if (k.yorum || depo.ortak) getir(); else gelen = [];
+    ciz();
+    if ($('kGonder')) $('kGonder').onclick = async () => {
+      const metin = $('kYeni').value.trim(); if (!metin) return $('kYeni').focus();
+      const q = { id: crypto.randomUUID(), uid: ben.id, tur: 'yorum', kapi_id: id, metin, zaman: new Date().toISOString() };
+      try { await kvYaz('kuyruk:' + q.id, q); } catch (h) { return bildir(t('Kaydedilemedi: {0}', t(h.message))); }
+      kuyruk.push(q); $('kYeni').value = ''; ciz(); durumYaz(); tazele(); bildir(t('Yorum kaydedildi.'));
+      await esitle(); if ($('kYorumlar')) getir();
+    };
+    $('kYorumlar').onclick = async e => { if (await yorumKapat(e)) getir(); };
+  }
   $('kGecmis').ontoggle = async () => {
     const h = $('kGec'); if (!$('kGecmis').open || h.dataset.ok) return; h.dataset.ok = 1; h.textContent = t('Yükleniyor…');
-    try { const l = await depo.gecmis(id); h.innerHTML = l.map(g => `<p>${tarih(g.zaman)} · ${esc(g.kullanici_ad)} · ${esc(DURUM[g.durum]?.[1])}${g.montajci ? ' · ' + t('Montaj: {0}', [esc(g.montajci), esc(firmaAd(g.firma)), gun(g.montaj_tarihi)].join(', ')) : ''}${g.notu ? ' · ' + esc(g.notu) : ''}</p>`).join('') || `<p>${t('Kayıt yok.')}</p>`; }
+    try { const l = await depo.gecmis(id); h.innerHTML = l.map(g => `<p>${tarih(g.zaman)} · ${esc(g.kullanici_ad)} · ${esc(DURUM[g.durum]?.[1])}${g.firma ? ' · ' + t('Montaj: {0}', [esc(g.montajci), esc(firmaAd(g.firma)), gun(g.montaj_tarihi)].filter(Boolean).join(', ')) : ''}${g.notu ? ' · ' + esc(g.notu) : ''}</p>`).join('') || `<p>${t('Kayıt yok.')}</p>`; }
     catch { h.textContent = t('Geçmiş için bağlantı gerekli.'); }
   };
   $('kf').addEventListener('click', e => {
@@ -503,6 +530,34 @@ function kapiPenceresi(id) {
   if ($('kSil')) $('kSil').onclick = async () => {
     if (!await onayla(t('{0} ve işaret geçmişi silinsin mi?', k.ad), t('Sil'))) return;
     try { await depo.kapiSil(id); await esitle(); bildir(t('Silindi.')); } catch (h) { bildir(t('Silinemedi: {0}', t(h.message))); }
+  };
+}
+
+/* ---------- yorumlar ---------- */
+const yorumHtml = y => `<div class="yorum${y.kapandi ? ' kapali' : ''}"><p>${esc(y.metin)}</p><span class="kucuk">${esc(y.kullanici_ad)} · ${tarih(y.zaman)}${y.bekler ? ' · ' + t('(gönderilmeyi bekliyor)') : ''}${y.kapandi ? ' · ' + t('tamamlandı') : ''}</span>${yonetici() && !y.kapandi && !y.bekler ? `<button type="button" class="dugme" data-tamam="${esc(y.id)}">${t('Tamamlandı')}</button>` : ''}</div>`;
+async function yorumKapat(e) {
+  const b = e.target.closest('[data-tamam]'); if (!b) return false;
+  b.disabled = true;
+  try { await depo.yorumKapat(b.dataset.tamam); await esitle(); return true; }
+  catch (h) { b.disabled = false; bildir(agHatasi(h) ? t('Bağlantı yok.') : t(h.message)); return false; }
+}
+const yorumSayisi = () => [...kapilar.values()].reduce((n, k) => n + (hal(k).yorum ?? 0), 0);
+const anaSekme = () => yonetici() ? `<div class="sekme" id="anaSekme"><a href="#/" ${location.hash === '#/yorumlar' ? '' : 'aria-current="page"'}>${t('Binalar')}</a><a href="#/yorumlar" ${location.hash === '#/yorumlar' ? 'aria-current="page"' : ''}>${t('Yorumlar')}${yorumSayisi() ? ` <u class="unlem">${yorumSayisi()}</u>` : ''}</a></div>` : '';
+let acilacak = null, yorumlu = -1;
+async function yorumlarEkrani() {
+  $('baslik').textContent = t('Yorumlar'); $('geri').hidden = false; yorumlu = yorumSayisi();
+  if (!$('yorumListe')) $('ana').innerHTML = `<div class="ic">${anaSekme()}<div id="yorumListe"><p class="bos">${t('Yükleniyor…')}</p></div></div>`;
+  else $('anaSekme').outerHTML = anaSekme();
+  let l;
+  try { l = await depo.yorumlar(); } catch (e) { if ($('yorumListe')) $('yorumListe').innerHTML = `<p class="bos">${agHatasi(e) ? t('Yorumları görmek için bağlantı gerekli.') : esc(t(e.message))}</p>`; yorumlu = -1; return; }
+  if (!$('yorumListe')) return;
+  const satir = y => { const k = kapilar.get(y.kapi_id); return `<div class="yorumSatir"><button type="button" class="kapiAdi" data-kapi="${esc(y.kapi_id)}"><b>${esc(k ? `${t('{0} binası', k.bina)} · ${k.ad}` : '?')}</b> <span class="kucuk">${k ? TIP[k.tip] : ''}</span></button>${yorumHtml(y)}</div>`; };
+  const acik = l.filter(y => !y.kapandi), bitti = l.filter(y => y.kapandi);
+  $('yorumListe').innerHTML = (acik.map(satir).join('') || `<p class="bos">${t('Bekleyen yorum yok.')}</p>`) + (bitti.length ? `<details><summary>${t('Tamamlananlar')} (${bitti.length})</summary>${bitti.map(satir).join('')}</details>` : '');
+  $('yorumListe').onclick = async e => {
+    if (await yorumKapat(e)) return yorumlarEkrani();
+    const k = kapilar.get(e.target.closest('[data-kapi]')?.dataset.kapi);
+    if (k) { acilacak = k.id; location.hash = '#/b/' + encodeURIComponent(k.bina); }
   };
 }
 
@@ -597,12 +652,14 @@ function yonlendir() {
   if (a === 'b' && b) return binaEkrani(decodeURIComponent(b), c === 'liste' ? 'liste' : 'plan');
   G?.belge?.loadingTask.destroy(); G = null;
   if (a === 'kullanicilar' && yonetici() && depo.ortak) return kullanicilarEkrani();
+  if (a === 'yorumlar' && yonetici()) return yorumlarEkrani();
   binalarEkrani();
 }
 // Yeni veri gelince açık ekranı bozmadan yeniler.
 function tazele() {
   if (!ben || ben.rol === 'bekliyor') return;
-  if (G) binaTazele(); else if (location.hash !== '#/kullanicilar') { const y = $('ana').scrollTop; yonlendir(); $('ana').scrollTop = y; }
+  if (location.hash === '#/yorumlar' && $('yorumListe')) { if (yorumlu !== yorumSayisi()) yorumlarEkrani(); }
+  else if (G) binaTazele(); else if (location.hash !== '#/kullanicilar') { const y = $('ana').scrollTop; yonlendir(); $('ana').scrollTop = y; }
 }
 let onayTimer;
 async function basla() {

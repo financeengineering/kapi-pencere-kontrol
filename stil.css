@@ -42,9 +42,9 @@ label.kutu{display:flex;gap:10px;align-items:center;min-height:44px;font-weight:
 #plan.ekle{cursor:crosshair}
 #tuvalKap{position:absolute;left:0;top:0;transform-origin:0 0;background:#fff}
 #tuvalKap canvas{position:absolute;inset:0;width:100%;height:100%}
-.etiket{position:absolute;display:flex;align-items:center;gap:.25em;padding:0 .3em;border:.14em solid var(--r);border-radius:.15em;background:var(--yok-z);color:var(--ink);font-weight:700;line-height:1;white-space:nowrap;overflow:hidden;cursor:pointer}
+.etiket{position:absolute;display:flex;align-items:center;gap:.25em;padding:0 .3em;border:.14em solid var(--r);border-radius:.15em;background:var(--yok-z);color:var(--ink);font-weight:700;line-height:1;white-space:nowrap;cursor:pointer}
 .etiket span{flex:1;overflow:hidden;text-align:left;color:var(--r)}
-.etiket i{display:block;font-style:normal;font-size:.82em;line-height:1;margin-top:.12em;color:var(--ink);overflow:hidden;text-overflow:ellipsis}
+.etiket i{display:block;font-style:normal;font-size:.66em;line-height:1;margin-top:.12em;color:var(--ink);overflow:hidden;text-overflow:ellipsis}
 .etiket em{font-style:normal;font-size:1.5em;color:var(--yok)}
 .etiket.takili{background:var(--takili-z)}.etiket.takili em{color:var(--takili)}
 .etiket.degil{background:var(--degil-z)}.etiket.degil em{color:var(--degil)}
@@ -104,3 +104,10 @@ dialog h2{font-size:26px;margin:0}
 #planYuk{position:absolute;inset:0;background:#fffffff0;z-index:1}
 @keyframes don{to{transform:rotate(360deg)}}@keyframes ak{from{transform:translateX(-100%)}to{transform:translateX(290%)}}
 @media(prefers-reduced-motion:reduce){.halka{animation-duration:4s}.yol.akar i{animation:none;width:100%;opacity:.3}}
+.unlem,.etiket u{text-decoration:none;font-weight:800;background:#ffd43b;color:#16181d;border:1px solid #16181d}
+.unlem{display:inline-grid;place-items:center;min-width:22px;height:22px;padding:0 5px;border-radius:11px;font-size:14px;line-height:1}
+.etiket u{position:absolute;right:-.75em;top:-.75em;width:1.5em;height:1.5em;border-radius:50%;display:grid;place-items:center;font-size:1.05em;line-height:1;border-width:.1em}
+#kYorum{border-top:1px solid var(--cizgi);margin-top:12px;padding-top:4px}#kYorum h3{font-size:17px;margin:8px 0 4px}#kGonder{margin-top:8px}
+.yorum{padding:8px 0}.yorum p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}.yorum.kapali p{color:var(--soluk)}.yorum .dugme{display:block;margin-top:6px}
+.yorumSatir{border-bottom:1px solid var(--cizgi);padding:8px 0}.kapiAdi{background:none;border:0;padding:6px 0;text-align:left;text-decoration:underline;cursor:pointer;min-height:40px}
+#anaSekme{margin-bottom:8px}#anaSekme a{flex:1;display:flex;align-items:center;justify-content:center;gap:6px;min-height:44px;color:inherit;text-decoration:none;font-weight:600}#anaSekme a[aria-current]{background:var(--ink);color:#fff}

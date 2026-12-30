@@ -58,6 +58,19 @@ create table if not exists public.isaretler (
 );
 create index if not exists isaretler_kapi on public.isaretler (kapi_id, zaman desc);
 
+-- Takılı kapılara sahadan yazılan yorumlar. İşareti, firmayı ve tarihi değiştirmez.
+alter table public.kapilar add column if not exists yorum integer not null default 0;      -- kapanmamış yorum sayısı
+create table if not exists public.yorumlar (
+  id uuid primary key,
+  kapi_id uuid not null references public.kapilar(id) on delete cascade,
+  metin text not null check (length(metin) between 1 and 1000),
+  kullanici_id uuid,
+  kullanici_ad text not null,
+  zaman timestamptz not null,
+  kapandi timestamptz
+);
+create index if not exists yorumlar_kapi on public.yorumlar (kapi_id, zaman desc);
+
 -- Oturumdaki kişinin rolü. Kayıt yoksa 'bekliyor'.
 create or replace function public.rolum() returns text
 language sql stable security definer set search_path = '' as $$
@@ -126,6 +139,36 @@ begin
    where id = p_kapi and (isaret_zamani is null or isaret_zamani <= v_zaman);
 end $$;
 
+create or replace function public.yorum_yaz(p_id uuid, p_kapi uuid, p_metin text, p_zaman timestamptz) returns void
+language plpgsql security definer set search_path = '' as $$
+begin
+  if public.rolum() not in ('saha','yonetici') then
+    raise exception 'Yetkiniz yok' using errcode = '42501';
+  end if;
+  perform 1 from public.kapilar where id = p_kapi for update;
+  if not found then return; end if;
+  insert into public.yorumlar (id, kapi_id, metin, kullanici_id, kullanici_ad, zaman)
+  values (p_id, p_kapi, left(trim(p_metin), 1000), auth.uid(), (select ad from public.kullanicilar where id = auth.uid()), least(p_zaman, now()))
+  on conflict (id) do nothing;
+  if not found then return; end if;
+  update public.kapilar set yorum = yorum + 1, guncellendi = clock_timestamp() where id = p_kapi;
+end $$;
+
+-- Yönetici yorumu tamamlandı sayar; ünlem kalkar, yorum kayıtta durur.
+create or replace function public.yorum_kapat(p_id uuid) returns void
+language plpgsql security definer set search_path = '' as $$
+declare v_kapi uuid;
+begin
+  if public.rolum() <> 'yonetici' then
+    raise exception 'Yetkiniz yok' using errcode = '42501';
+  end if;
+  select kapi_id into v_kapi from public.yorumlar where id = p_id;
+  perform 1 from public.kapilar where id = v_kapi for update;
+  update public.yorumlar set kapandi = now() where id = p_id and kapandi is null;
+  if not found then return; end if;
+  update public.kapilar set yorum = greatest(yorum - 1, 0), guncellendi = clock_timestamp() where id = v_kapi;
+end $$;
+
 -- PDF'ten okunan veya elle eklenen kapıları binaya işler.
 -- Aynı bina ve numara varsa yeri eklenir, sahada verilmiş işaret korunur.
 create or replace function public.kapi_ekle(p_bina text, p_liste jsonb) returns void
@@ -166,9 +209,10 @@ alter table public.kullanicilar enable row level security;
 alter table public.pdfler       enable row level security;
 alter table public.kapilar      enable row level security;
 alter table public.isaretler    enable row level security;
+alter table public.yorumlar     enable row level security;
 
-revoke all on public.kullanicilar, public.pdfler, public.kapilar, public.isaretler from anon, authenticated;
-grant select on public.kullanicilar, public.pdfler, public.kapilar, public.isaretler to authenticated;
+revoke all on public.kullanicilar, public.pdfler, public.kapilar, public.isaretler, public.yorumlar from anon, authenticated;
+grant select on public.kullanicilar, public.pdfler, public.kapilar, public.isaretler, public.yorumlar to authenticated;
 grant update (rol, ad) on public.kullanicilar to authenticated;
 grant insert on public.pdfler to authenticated;
 grant delete on public.kapilar to authenticated;
@@ -194,11 +238,16 @@ create policy sil on public.kapilar for delete to authenticated using ((select p
 drop policy if exists oku on public.isaretler;
 create policy oku on public.isaretler for select to authenticated using ((select public.rolum()) in ('izleyici','saha','yonetici'));
 
+drop policy if exists oku on public.yorumlar;
+create policy oku on public.yorumlar for select to authenticated using ((select public.rolum()) in ('izleyici','saha','yonetici'));
+
 revoke execute on function public.rolum(), public.yeni_kullanici(),
   public.isaretle(uuid,uuid,text,text,date,text,text,timestamptz),
+  public.yorum_yaz(uuid,uuid,text,timestamptz), public.yorum_kapat(uuid),
   public.kapi_ekle(text,jsonb), public.pdf_sil(uuid) from public, anon, authenticated;
 grant execute on function public.rolum(),
   public.isaretle(uuid,uuid,text,text,date,text,text,timestamptz),
+  public.yorum_yaz(uuid,uuid,text,timestamptz), public.yorum_kapat(uuid),
   public.kapi_ekle(text,jsonb), public.pdf_sil(uuid) to authenticated;
 
 -- PDF dosyaları: herkese kapalı, yalnızca onaylı kullanıcılar okur.

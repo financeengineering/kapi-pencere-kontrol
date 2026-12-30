@@ -146,6 +146,10 @@ function supabaseDepo() {
     kapiEkle: (bina, kapi) => al(sb.rpc('kapi_ekle', { p_bina: bina, p_liste: [kapi] })),
     kapiSil: id => al(sb.from('kapilar').delete().eq('id', id)),
     gecmis: id => al(sb.from('isaretler').select('*').eq('kapi_id', id).order('zaman', { ascending: false }).limit(20)),
+    yorumGonder: k => al(sb.rpc('yorum_yaz', { p_id: k.id, p_kapi: k.kapi_id, p_metin: k.metin, p_zaman: k.zaman }).abortSignal(AbortSignal.timeout(10000))),
+    // kapi yoksa bütün yorumlar
+    yorumlar: kapi => sabirli(s => { let q = sb.from('yorumlar').select('id,kapi_id,metin,kullanici_ad,zaman,kapandi'); if (kapi) q = q.eq('kapi_id', kapi); return al(q.order('zaman', { ascending: false }).limit(kapi ? 30 : 200).abortSignal(s)); }),
+    yorumKapat: id => al(sb.rpc('yorum_kapat', { p_id: id }).abortSignal(AbortSignal.timeout(10000))),
     kullanicilar: () => al(sb.from('kullanicilar').select('*').order('kayit_zamani')),
     bekleyen: async () => (await al(sb.from('kullanicilar').select('id').eq('rol', 'bekliyor'))).length,
     rolVer: (id, rol) => al(sb.from('kullanicilar').update({ rol }).eq('id', id)),
@@ -182,6 +186,19 @@ function yerelDepo() {
       Object.assign(kapi, { durum: k.durum, firma: k.firma, montajci: k.montajci, montaj_tarihi: k.montaj_tarihi, notu: k.notu, isaretleyen: ben.ad,
         isaret_zamani: k.zaman, guncellendi: new Date().toISOString() });
       await yaz('kapilar', kapilar); await yaz('gecmis', g);
+    },
+    async yorumGonder(k) {
+      const y = await oku('yorumlar'), kapilar = await oku('kapilar'), kapi = kapilar.find(x => x.id === k.kapi_id);
+      if (!kapi || y.some(x => x.id === k.id)) return;
+      y.unshift({ id: k.id, kapi_id: k.kapi_id, metin: k.metin, kullanici_ad: ben.ad, zaman: k.zaman, kapandi: null }); kapi.yorum = (kapi.yorum ?? 0) + 1;
+      await yaz('yorumlar', y); await yaz('kapilar', kapilar);
+    },
+    yorumlar: async kapi => (await oku('yorumlar')).filter(y => !kapi || y.kapi_id === kapi),
+    async yorumKapat(id) {
+      const l = await oku('yorumlar'), y = l.find(x => x.id === id), kapilar = await oku('kapilar'), kapi = kapilar.find(x => x.id === y?.kapi_id);
+      if (!y || y.kapandi) return;
+      y.kapandi = new Date().toISOString(); if (kapi) kapi.yorum = Math.max(0, kapi.yorum - 1);
+      await yaz('yorumlar', l); await yaz('kapilar', kapilar);
     },
     async pdfYukle(pdf, dosya, liste) {
       await kvYaz('pdf:' + pdf.id, dosya);
