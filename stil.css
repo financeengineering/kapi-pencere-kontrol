@@ -95,5 +95,12 @@ dialog h2{font-size:26px;margin:0}
 .suz select{min-width:120px}
 .bekleyen{display:inline-flex;align-items:center;text-decoration:none;color:inherit}
 #gFirma{margin-top:4px}
-.yukler{padding:10px 12px;border:1px solid var(--cizgi);border-radius:8px;background:var(--alan)}
 .uclu.buyukce span{font-size:14px;line-height:1.2}
+.yuk{height:100%;min-height:220px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;text-align:center}
+.yuk b{font-size:20px}.yuk span{color:var(--soluk);min-height:1.45em;font-variant-numeric:tabular-nums}
+.halka{width:48px;height:48px;border:5px solid var(--cizgi);border-top-color:var(--ink);border-radius:50%;animation:don 1s linear infinite}
+.yol{width:min(280px,80%);height:10px;border-radius:5px;background:var(--cizgi);overflow:hidden}.yol i{display:block;height:100%;background:var(--takili);transition:width .2s}
+.yol.akar i{width:35%;animation:ak 1.4s ease-in-out infinite}
+#planYuk{position:absolute;inset:0;background:#fffffff0;z-index:1}
+@keyframes don{to{transform:rotate(360deg)}}@keyframes ak{from{transform:translateX(-100%)}to{transform:translateX(290%)}}
+@media(prefers-reduced-motion:reduce){.halka{animation-duration:4s}.yol.akar i{animation:none;width:100%;opacity:.3}}

@@ -87,8 +87,19 @@ async function esitleBir() {
   durumYaz(); tazele();
   if (!hazir && ben) { clearTimeout(cekTimer); cekTimer = setTimeout(esitle, 4000); }      // ilk liste gelene kadar sık dene
 }
-// Liste tam gelmeden "PDF yok" denmez.
-const yukleniyor = () => hazir ? '' : `<p class="yukler" role="status">${inen?.toplam ? t('Kapılar yükleniyor: {0} / {1}', inen.kapilar.length, inen.toplam) : t('Kapılar yükleniyor…')}${sonHata ? ' ' + t('{0}, yeniden deneniyor.', sonHata === AG_YOK ? t('Bağlantı kesildi') : esc(sonHata)) : ''}</p>`;
+// Dönen halka, başlık, ilerleme çubuğu ve ayrıntı. oran bilinmiyorsa çubuk boş kalmaz, akar.
+function yukCiz(kap, baslik, oran, ayrinti) {
+  if (!kap.querySelector('.yuk')) kap.innerHTML = '<div class="yuk" role="status"><i class="halka"></i><b></b><div class="yol"><i></i></div><span></span></div>';
+  const y = kap.querySelector('.yuk'), c = y.querySelector('.yol');
+  y.querySelector('b').textContent = baslik; y.querySelector('span').textContent = ayrinti;
+  c.classList.toggle('akar', oran == null); c.firstChild.style.width = oran == null ? '' : Math.min(100, oran * 100) + '%';
+}
+// Bu telefonda liste ilk kez iniyor. Yarım liste gösterilmez, toplamlar yanlış okunur.
+function yuklemeEkrani() {
+  $('baslik').textContent = t('Kapı pencere kontrol'); $('geri').hidden = true;
+  yukCiz($('ana'), t('Kapılar yükleniyor…'), inen?.toplam ? inen.kapilar.length / inen.toplam : null,
+    sonHata ? t('{0}, yeniden deneniyor.', sonHata === AG_YOK ? t('Bağlantı kesildi') : sonHata) : inen?.toplam ? `${inen.kapilar.length} / ${inen.toplam}` : t('İlk açılışta biraz sürebilir.'));
+}
 
 function durumYaz() {
   const d = $('durum'); d.hidden = !ben || !depo.ortak;
@@ -180,7 +191,7 @@ function cubuk(l) {
 function binalarEkrani() {
   $('baslik').textContent = t('Kapı pencere kontrol');
   const l = binalar(), hepsi = [...kapilar.values()].map(hal);
-  $('ana').innerHTML = `<div class="ic"><h2>${hepsi.length ? t('{0} / {1} takılı', say(hepsi, 'takili'), hepsi.length) : t('Binalar')}</h2>${yukleniyor()}
+  $('ana').innerHTML = `<div class="ic"><h2>${hepsi.length ? t('{0} / {1} takılı', say(hepsi, 'takili'), hepsi.length) : t('Binalar')}</h2>
   ${yonetici() && bekleyen ? `<p><a class="dugme bekleyen" href="#/kullanicilar">${t('{0} kişi yetki bekliyor', bekleyen)}</a></p>` : ''}
   ${yonetici() ? `<p><button class="dugme ana" id="yukle">${t('PDF yükle')}</button></p>` : ''}
   <div class="binalar">${l.map(b => {
@@ -188,7 +199,7 @@ function binalarEkrani() {
     const tipler = Object.keys(TIP).map(a => [a, k.filter(x => x.tip === a)]).filter(x => x[1].length);
     return `<a class="bina" href="#/b/${encodeURIComponent(b)}"><b>${esc(b)}</b>${cubuk(k)}<span class="adet">${say(k, 'takili')}/${k.length}</span>
     <span class="kucuk">${tipler.map(([a, x]) => `${TIP[a]} ${say(x, 'takili')}/${x.length}`).join(' · ') || t('Kapı eklenmemiş')}${say(k, 'yok') ? ' · ' + t('{0} bilgi yok', say(k, 'yok')) : ''}</span></a>`;
-  }).join('') || (!hazir ? '' : `<p class="bos">${yonetici() ? t('Başlamak için kontrol PDF\'lerini yükle.') : t('Henüz PDF yüklenmemiş.')}</p>`)}</div></div>`;
+  }).join('') || `<p class="bos">${yonetici() ? t('Başlamak için kontrol PDF\'lerini yükle.') : t('Henüz PDF yüklenmemiş.')}</p>`}</div></div>`;
   if ($('yukle')) $('yukle').onclick = yuklePenceresi;
 }
 
@@ -261,7 +272,7 @@ function binaEkrani(bina, gorunum) {
   <div class="sekme"><button type="button" id="sPlan">${t('Plan')}</button><button type="button" id="sListe">${t('Liste')}</button></div>
   <div class="sekme" id="tipSuz" role="group" aria-label="${t('Gösterilecekler')}">${Object.entries(GRUP).map(([k, g]) => `<button type="button" data-grup="${k}">${g.ad}</button>`).join('')}</div>
   ${yonetici() ? `<button type="button" class="dugme" id="binaMenu" aria-label="${t('Bina işlemleri')}">⋯</button>` : ''}</div>
-  <div id="govde"><div id="planSutun"><div id="plan"><div id="tuvalKap"><canvas id="tuval"></canvas><div id="etiketler"></div></div><p id="planYazi" hidden></p>
+  <div id="govde"><div id="planSutun"><div id="plan"><div id="tuvalKap"><canvas id="tuval"></canvas><div id="etiketler"></div></div><p id="planYazi" hidden></p><div id="planYuk" hidden></div>
   <div id="planAlt"><button type="button" id="buyut" aria-label="${t('Yakınlaştır')}">+</button><button type="button" id="kucult" aria-label="${t('Uzaklaştır')}">−</button><button type="button" id="sigdir" aria-label="${t('Sığdır')}">⤢</button></div></div>
   <nav id="sayfaCubuk" aria-label="${t('Sayfalar')}"><button type="button" id="onceki" aria-label="${t('Önceki sayfa')}">‹</button><span id="kacinci" aria-live="polite"></span><button type="button" id="sonraki" aria-label="${t('Sonraki sayfa')}">›</button></nav></div>
   <div id="liste" hidden></div></div></div>`;
@@ -296,7 +307,7 @@ function binaTazele() {
   const html = l.map(o => `<option value="${esc(o.v)}">${esc(o.ad)}</option>`).join('');
   if (sec.dataset.h !== html) { sec.innerHTML = html; sec.dataset.h = html; }
   if (!l.length) { kacinciYaz(); $('planYazi').hidden = false; $('planYazi').textContent = t('Bu binada PDF yok.'); return; }
-  const ister = G.sayfa ?? tercih.al('sayfa:' + G.bina);
+  const son = tercih.al('sayfa:' + G.bina), ister = G.sayfa ?? l.find(o => o.v === son && o.n)?.v;      // özet sayfasıyla açılmaz, kapı bulunan ilk plan gelir
   const v = l.some(o => o.v === ister) ? ister : (l.find(o => o.n) ?? l[0]).v;
   sec.value = v; kacinciYaz();
   if (G.sayfa !== v) sayfaAc(v); else etiketCiz();
@@ -312,12 +323,13 @@ async function sayfaAc(v, yerindeKal = false) {
   const kap = $('tuvalKap'); kap.style.width = s.w + 'px'; kap.style.height = s.h + 'px'; g.w = s.w; g.h = s.h;
   const tv = $('tuval'); if (!yerindeKal) tv.width = tv.width; etiketCiz();
   if (yerindeKal) ; else if (g.odak) odakla(g.odak); else ilkGorunum();
-  const yazi = m => { if (G === g && no === g.cizim) { $('planYazi').hidden = !m; $('planYazi').textContent = m; } };
-  if (!yerindeKal) yazi(t('Plan açılıyor…'));
+  const yazi = m => { if (G === g && no === g.cizim) { $('planYuk').hidden = true; $('planYazi').hidden = !m; $('planYazi').textContent = m; } };
+  const yuk = (b, oran, a = '') => { if (G === g && no === g.cizim) { $('planYazi').hidden = true; $('planYuk').hidden = false; yukCiz($('planYuk'), b, oran, a); } };
+  if (!yerindeKal) yuk(t('Plan açılıyor…'));
   try {
     if (g.pdf !== pid) {
-      const blob = await pdfBlob(pdf, (n, m) => yazi(t('Plan iniyor: {0} MB', (n / 1e6).toFixed(1) + (m ? ' / ' + (m / 1e6).toFixed(1) : '')))); if (G !== g || no !== g.cizim) return;
-      const belge = await pdfAc(blob); if (G !== g || no !== g.cizim) return belge.loadingTask.destroy();
+      const blob = await pdfBlob(pdf, (n, m) => yuk(t('Plan iniyor…'), m ? n / m : null, t('{0} MB', (n / 1e6).toFixed(1) + (m ? ' / ' + (m / 1e6).toFixed(1) : '')))); if (G !== g || no !== g.cizim) return;
+      if (!yerindeKal) yuk(t('Plan açılıyor…')); const belge = await pdfAc(blob); if (G !== g || no !== g.cizim) return belge.loadingTask.destroy();
       g.belge?.loadingTask.destroy(); g.belge = belge; g.pdf = pid;
     }
     const sayfa = await g.belge.getPage(+sn), gecici = document.createElement('canvas');
@@ -581,6 +593,7 @@ function yonlendir() {
   if (!ben) return;
   const [, a, b, c] = location.hash.split('/');
   $('geri').hidden = !a;
+  if (!hazir && !(a === 'kullanicilar' && yonetici())) return yuklemeEkrani();
   if (a === 'b' && b) return binaEkrani(decodeURIComponent(b), c === 'liste' ? 'liste' : 'plan');
   G?.belge?.loadingTask.destroy(); G = null;
   if (a === 'kullanicilar' && yonetici() && depo.ortak) return kullanicilarEkrani();

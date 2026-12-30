@@ -10,7 +10,7 @@ const RU = {
   'Bağlantı yok': 'Нет связи', 'Bağlantı yok.': 'Нет связи.', 'Gönderiliyor…': 'Отправка…', 'Her şey kaydedildi.': 'Всё сохранено.',
   'Bazı işaretler gönderilemedi: {0}': 'Некоторые отметки не отправлены: {0}',
   '{0} zaten takılı, son işaretin kaydedilmedi. Değişiklik için yöneticiye söyle.': '{0}: уже установлено, ваша последняя отметка не сохранена. Для изменения обратитесь к администратору.',
-  'Kapılar yükleniyor: {0} / {1}': 'Загрузка списка: {0} / {1}', 'Kapılar yükleniyor…': 'Загрузка списка…',
+  'İlk açılışta biraz sürebilir.': 'Первый запуск может занять немного времени.', 'Kapılar yükleniyor…': 'Загрузка списка…',
   'Bağlantı kesildi': 'Связь прервана', '{0}, yeniden deneniyor.': '{0}, повторяем попытку.',
   'Vazgeç': 'Отмена', 'Kapat': 'Закрыть', 'Yükleniyor…': 'Загрузка…',
   // giriş
@@ -41,7 +41,7 @@ const RU = {
   // bina
   '{0} binası': 'Здание {0}', 'Hepsi': 'Все', 'Kapı ve büyük kapı': 'Двери и ворота', 'Kat veya cephe': 'Этаж или фасад', 'Plan': 'План', 'Liste': 'Список', 'Gösterilecekler': 'Показывать', 'Bina işlemleri': 'Действия со зданием',
   'Yakınlaştır': 'Приблизить', 'Uzaklaştır': 'Отдалить', 'Sığdır': 'По размеру', 'Sayfalar': 'Страницы', 'Önceki sayfa': 'Предыдущая страница', 'Sonraki sayfa': 'Следующая страница',
-  'Bu binada PDF yok.': 'Для этого здания нет PDF.', 'Plan açılıyor…': 'План открывается…', 'Plan iniyor: {0} MB': 'Загрузка плана: {0} МБ',
+  'Bu binada PDF yok.': 'Для этого здания нет PDF.', 'Plan açılıyor…': 'План открывается…', 'Plan iniyor…': 'Загрузка плана…', '{0} MB': '{0} МБ',
   'Bu sayfada pencere yok.': 'На этой странице нет окон.', 'Bu sayfada kapı yok.': 'На этой странице нет дверей.',
   'Bu internet bağlantısı planı indirmiyor. Kapıları Liste bölümünden işaretleyebilirsin.': 'По этому подключению план не загружается. Отмечать можно в разделе «Список».',
   'Bu plan telefonda kayıtlı değil. Bağlantı gelince açılır.': 'Этот план не сохранён на телефоне. Он откроется, когда появится связь.', 'Plan açılamadı: {0}': 'Не удалось открыть план: {0}',
