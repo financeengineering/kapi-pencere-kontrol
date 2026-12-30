@@ -6,6 +6,8 @@ Sahada telefondan kapı, büyük kapı ve pencere montajını plan üzerinde iş
 - **Yönetici:** PDF yükler, kullanıcılara yetki verir, planda elle kapı ekler, Excel indirir.
 - Kontrol PDF'lerindeki etiketler (numara, ölçü, S/E, ✓/✕) kendiliğinden okunur. Etiketsiz çizimde kapılar elle eklenir.
 
+Site ilk açılışta Rusça gelir, sağ üstteki **TR / RU** düğmesi dili değiştirir. Metinler `dil.js` içindedir.
+
 Bu depoda yalnızca kod var. PDF'ler ve işaretler buraya konmaz; Supabase'de, girişin arkasında durur. `config.js` boşken site **deneme modunda** açılır ve her şey yalnızca o tarayıcıda kalır.
 
 ## Kurulum

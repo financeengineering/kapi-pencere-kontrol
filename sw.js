@@ -1,6 +1,6 @@
 // Site dosyalarını saklar ki uygulama sahada bağlantı yokken de açılsın.
-const AD = 'site-5';
-const TEMEL = ['./', 'index.html', 'stil.css', 'app.js', 'depo.js', 'pdf.js', 'config.js', 'manifest.webmanifest', 'ikon.svg',
+const AD = 'site-6';
+const TEMEL = ['./', 'index.html', 'stil.css', 'app.js', 'depo.js', 'dil.js', 'pdf.js', 'config.js', 'manifest.webmanifest', 'ikon.svg',
   'vendor/supabase.js', 'vendor/write-excel-file.min.js', 'vendor/pdfjs/pdf.min.mjs', 'vendor/pdfjs/pdf.worker.min.mjs', 'vendor/pdfjs/pdf.renderer.min.mjs',
   'vendor/pdfjs/wasm/openjpeg.wasm', 'vendor/pdfjs/wasm/jbig2.wasm', 'vendor/pdfjs/wasm/qcms_bg.wasm'];
 self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(AD).then(c => c.addAll(TEMEL))); });

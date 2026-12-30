@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="tr">
+<html lang="ru">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Kapı pencere kontrol</title>
+<title>Двери и окна</title>
 <meta name="robots" content="noindex">
 <meta name="theme-color" content="#1b1d21">
 <link rel="manifest" href="manifest.webmanifest">
@@ -14,15 +14,16 @@
 <body>
 <header id="ust">
   <a id="geri" href="#/" aria-label="Binalar" hidden>‹</a>
-  <h1 id="baslik">Kapı pencere kontrol</h1>
-  <button id="durum" type="button" aria-live="polite" hidden></button>
+  <h1 id="baslik">Двери и окна</h1>
+  <div id="sag"><span id="tarih"></span><button id="durum" type="button" aria-live="polite" hidden></button></div>
+  <button id="dil" type="button"></button>
   <button id="menuDugme" type="button" aria-label="Menü" hidden>☰</button>
 </header>
 <p id="deneme" hidden>Deneme modu: işaretler ve PDF'ler yalnızca bu tarayıcıda durur, başkası görmez.</p>
-<main id="ana"><p class="bos">Açılıyor…</p></main>
+<main id="ana"><p class="bos">Загрузка…</p></main>
 <dialog id="pencere"></dialog>
 <div id="bildirim" role="status"></div>
-<noscript>Bu uygulama için JavaScript gerekli.</noscript>
+<noscript>Для работы нужен JavaScript.</noscript>
 <script src="vendor/supabase.js"></script>
 <script type="module" src="app.js"></script>
 </body>

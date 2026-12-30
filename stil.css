@@ -8,7 +8,8 @@ header{display:flex;align-items:center;gap:8px;background:var(--koyu);color:#fff
 header h1{font-size:18px;margin:0;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 header a,header button{min-height:44px;min-width:44px;display:grid;place-items:center;color:#fff;background:none;border:0;font-size:20px;text-decoration:none}
 #geri{font-size:34px;line-height:1;margin-left:-8px}
-#durum{font-size:14px;padding:0 10px;border-radius:8px}
+#sag{display:flex;flex-direction:column;align-items:flex-end;flex:none;line-height:1.25}#tarih{font-size:13px;opacity:.85;font-variant-numeric:tabular-nums;padding:0 4px}
+#sag #durum{font-size:13px;min-height:24px;padding:0 4px;border-radius:6px}#dil{font-size:15px;font-weight:700;border:1px solid #ffffff80;border-radius:8px;min-height:36px;min-width:40px}
 #durum.bekliyor{background:#ffd43b;color:#16181d}
 #deneme{margin:0;padding:8px 16px;background:#ffd43b;font-size:14px}
 main{flex:1;overflow:auto;-webkit-overflow-scrolling:touch}
@@ -95,3 +96,4 @@ dialog h2{font-size:26px;margin:0}
 .bekleyen{display:inline-flex;align-items:center;text-decoration:none;color:inherit}
 #gFirma{margin-top:4px}
 .yukler{padding:10px 12px;border:1px solid var(--cizgi);border-radius:8px;background:var(--alan)}
+.uclu.buyukce span{font-size:14px;line-height:1.2}
